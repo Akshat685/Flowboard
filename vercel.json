@@ -35,7 +35,7 @@
     "client": {
       "root": "client",
       "framework": "vite",
-      "installCommand": "cd .. && npm ci --ignore-scripts",
+      "installCommand": "cd .. && npm ci --include=dev --ignore-scripts",
       "rewrites": [
         {
           "source": "/((?!assets/|robots\\.txt|sitemap\\.xml|favicon\\.svg|manifest\\.webmanifest).*)",
