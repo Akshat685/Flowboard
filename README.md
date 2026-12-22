@@ -150,10 +150,13 @@ Install once at the repository root. The workspaces link `@flowboard/shared` dir
     "@flowboard/shared": "*",
     "@hello-pangea/dnd": "^18.0.1",
     "@vitejs/plugin-react": "^6.1.1",
+    "gsap": "^3.15.1",
+    "lucide-react": "^1.94.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-router-dom": "^7.9.4",
     "socket.io-client": "^4.8.1",
+    "three": "^0.187.0",
     "vite": "^8.3.0"
   },
   "devDependencies": {
@@ -699,6 +702,7 @@ import { connectDatabase } from '../config/db.js';
 import { AppError } from '../errors/AppError.js';
 import { authRoutes } from '../modules/auth/auth.routes.js';
 import { boardRoutes } from '../modules/boards/boards.routes.js';
+import { orgRoutes } from '../modules/organizations/organizations.routes.js';
 import { logger } from '../utils/logger.js';
 
 const startTime = Date.now();
@@ -751,6 +755,7 @@ export function apiRoutes(io) {
 
   router.use('/auth', authRoutes(io));
   router.use('/boards', boardRoutes(io));
+  router.use('/organizations', orgRoutes());
   return router;
 }
 ```
@@ -927,6 +932,8 @@ Each mutation checks the client's board version. Mongoose optimistic concurrency
 ```javascript
 import mongoose from 'mongoose';
 
+export const userRoles = ['user', 'admin'];
+
 const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true, maxlength: 80 },
@@ -941,6 +948,8 @@ const userSchema = new mongoose.Schema(
     },
     passwordHash: { type: String, required: true, select: false },
     tokenVersion: { type: Number, default: 0, min: 0, select: false },
+    role: { type: String, enum: userRoles, default: 'user' },
+    activeOrganization: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', default: null },
   },
   {
     timestamps: true,
@@ -976,6 +985,8 @@ export const publicUser = (user) => ({
   _id: user._id.toString(),
   name: user.name,
   email: user.email,
+  role: user.role || 'user',
+  activeOrganization: user.activeOrganization?.toString() || null,
 });
 ```
 
@@ -1019,6 +1030,7 @@ export const columnSchema = new mongoose.Schema(
 );
 const boardSchema = new mongoose.Schema(
   {
+    organization: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', default: null, index: true },
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
     title: { type: String, required: true, trim: true, maxlength: 120 },
     description: { type: String, default: '', maxlength: 2000 },
@@ -1233,6 +1245,23 @@ export function authenticatedUser(req) {
   if (!req.user) throw new AppError(401, 'Please sign in again');
   return req.user;
 }
+
+/**
+ * Middleware factory that restricts access to users with one of the given roles.
+ * Must be placed after `requireAuth` in the middleware chain.
+ *
+ * @param  {...string} roles  Allowed roles (e.g. 'admin', 'user')
+ */
+export const requireRole =
+  (...roles) =>
+  (req, _res, next) => {
+    const user = authenticatedUser(req);
+    if (!roles.includes(user.role)) {
+      next(new AppError(403, 'You do not have permission to perform this action'));
+      return;
+    }
+    next();
+  };
 ```
 
 ### File: `server/src/modules/auth/auth.controller.js`
@@ -1326,7 +1355,7 @@ Vite proxies both `/api` and `/socket.io` to Express. Run the browser at `http:/
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1b6b52" />
+    <meta name="theme-color" content="#0f766e" />
     <meta name="robots" content="index, follow" />
     <meta name="author" content="Flowboard" />
     <meta
@@ -1357,22 +1386,9 @@ Vite proxies both `/api` and `/socket.io` to Express. Run the browser at `http:/
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="preload"
-      as="style"
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;500;600&display=swap"
-    />
-    <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;500;600&display=swap"
-      media="print"
-      onload="this.media='all'"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
     />
-    <noscript>
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;500;600&display=swap"
-      />
-    </noscript>
     <title>Flowboard — Organize your work</title>
     <script type="application/ld+json">
       {
@@ -1402,16 +1418,46 @@ Vite proxies both `/api` and `/socket.io` to Express. Run the browser at `http:/
           display: grid;
           place-items: center;
           margin: 0;
-          background: #10211c;
-          color: #e8f3ee;
+          background: #0a0e0d;
+          color: #edf2ef;
           font-family: system-ui, sans-serif;
         "
       >
-        <div style="text-align: center">
-          <p style="margin: 0 0 12px; letter-spacing: 0.16em; font-size: 13px; opacity: 0.7">
-            FLOWBOARD
-          </p>
-          <p style="margin: 0; font-size: 16px">Loading your workspace…</p>
+        <div style="text-align: center; display: grid; gap: 14px; justify-items: center">
+          <div
+            style="
+              width: 44px;
+              height: 44px;
+              border-radius: 12px;
+              background: linear-gradient(135deg, #0f766e, #10b981);
+              display: grid;
+              place-items: center;
+            "
+          >
+            <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect x="6" y="7" width="5" height="18" rx="1.5" fill="#ffffff" />
+              <rect
+                x="13.5"
+                y="7"
+                width="5"
+                height="12.5"
+                rx="1.5"
+                fill="#ffffff"
+                fill-opacity="0.88"
+              />
+              <rect
+                x="21"
+                y="7"
+                width="5"
+                height="7.5"
+                rx="1.5"
+                fill="#ffffff"
+                fill-opacity="0.7"
+              />
+            </svg>
+          </div>
+          <p style="margin: 0; letter-spacing: 0.18em; font-size: 11px; opacity: 0.65">FLOWBOARD</p>
+          <p style="margin: 0; font-size: 15px; opacity: 0.9">Loading your workspace…</p>
         </div>
       </div>
     </div>
@@ -1427,6 +1473,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vitest/config';
 import { loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const target = env.API_PROXY_TARGET || 'http://127.0.0.1:4001';
@@ -1455,11 +1502,14 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules/react-router')) return 'vendor-router';
             if (id.includes('node_modules/@hello-pangea/dnd')) return 'vendor-dnd';
             if (id.includes('node_modules/socket.io')) return 'vendor-socket';
+            if (id.includes('node_modules/three')) return 'vendor-three';
+            if (id.includes('node_modules/gsap')) return 'vendor-gsap';
+            if (id.includes('node_modules/lucide-react')) return 'vendor-icons';
           },
         },
       },
-      // Warn about large chunks
-      chunkSizeWarningLimit: 500,
+      // three.js standalone chunk is ~600 kB minified (~155 kB gzipped), lazy-loaded only on AuthPage
+      chunkSizeWarningLimit: 650,
     },
     test: { environment: 'jsdom', setupFiles: ['./tests/setup.js'] },
   };
@@ -1495,6 +1545,7 @@ createRoot(root).render(
 
 ```jsx
 import { Component } from 'react';
+import { AlertTriangle, RotateCw } from 'lucide-react';
 
 export class ErrorBoundary extends Component {
   constructor(props) {
@@ -1509,30 +1560,19 @@ export class ErrorBoundary extends Component {
   render() {
     if (this.state.hasError)
       return (
-        <main className="page">
-          <div
-            className="empty-state"
-            role="alert"
-            style={{ paddingTop: 'clamp(48px, 12vw, 120px)' }}
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-              style={{ width: '100px', height: '100px' }}
-            >
-              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-              <line x1="12" y1="9" x2="12" y2="13" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-            <h1 style={{ fontSize: 'var(--text-3xl)' }}>Something went wrong</h1>
+        <main className="page-loader">
+          <div className="page-loader-card" role="alert">
+            <div className="status-badge-icon status-badge-danger" aria-hidden="true">
+              <AlertTriangle size={24} />
+            </div>
+            <h1>Something went wrong</h1>
             <p>An unexpected error occurred. Your data is safe.</p>
-            <button className="btn btn-primary" onClick={() => window.location.reload()}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => window.location.reload()}
+            >
+              <RotateCw size={15} aria-hidden="true" />
               Reload page
             </button>
           </div>
@@ -1547,35 +1587,24 @@ export class ErrorBoundary extends Component {
 
 ```jsx
 import { Link } from 'react-router-dom';
+import { ArrowLeft, Compass } from 'lucide-react';
 
 export default function NotFoundPage() {
   return (
-    <main className="page">
-      <div className="empty-state" style={{ paddingTop: 'clamp(48px, 12vw, 120px)' }}>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-          style={{ width: '100px', height: '100px' }}
-        >
-          <path d="M9 9h.01" />
-          <path d="M15 9h.01" />
-          <path d="M8 13a4 4 0 0 0 8 0" transform="rotate(180 12 13)" />
-          <circle cx="12" cy="12" r="10" />
-        </svg>
-        <h1 style={{ fontSize: 'var(--text-4xl)', marginBottom: 'var(--space-3)' }}>
-          <span className="gradient-text">404</span>
-        </h1>
-        <h3>Page not found</h3>
-        <p>Check the address or return to your boards.</p>
-        <Link to="/boards" className="btn btn-primary">
-          Go to boards
-        </Link>
+    <main id="main-content" tabIndex={-1} className="page-loader">
+      <div className="page-loader-card not-found-card">
+        <div className="status-badge-icon" aria-hidden="true">
+          <Compass size={26} />
+        </div>
+        <span className="eyebrow mono">ERROR 404</span>
+        <h1>Page not found</h1>
+        <p>The link may be outdated, or the board no longer exists at this address.</p>
+        <div className="page-loader-actions">
+          <Link to="/boards" className="btn btn-primary">
+            <ArrowLeft size={15} aria-hidden="true" />
+            Go to boards
+          </Link>
+        </div>
       </div>
     </main>
   );
@@ -1619,11 +1648,15 @@ export default function App() {
 ```jsx
 import { AuthProvider } from '@/features/auth/hooks/AuthContext';
 import { ThemeProvider } from '@/hooks/useTheme';
+import { ToastProvider } from '@/components/common/ToastContext';
+
 // BoardProvider is scoped to the signed-in user in ProtectedRoute so sign-out clears board state.
 export function AppProviders({ children }) {
   return (
     <ThemeProvider>
-      <AuthProvider>{children}</AuthProvider>
+      <ToastProvider>
+        <AuthProvider>{children}</AuthProvider>
+      </ToastProvider>
     </ThemeProvider>
   );
 }
@@ -1632,16 +1665,28 @@ export function AppProviders({ children }) {
 ### File: `client/src/routes/ProtectedRoute.jsx`
 
 ```jsx
+import { useCallback } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '@/features/auth/hooks/AuthContext';
 import { BoardProvider } from '@/features/boards/hooks/BoardContext';
+import { OrgProvider } from '@/features/organizations/hooks/OrgContext';
 import { Shell } from '@/components/layout/Shell';
+
 export function ProtectedRoute() {
-  const { user } = useAuth();
+  const { user, restore } = useAuth();
+
+  // When the org switches, refresh the user (which updates activeOrganization)
+  // and the board list will reload via BoardProvider's key change.
+  const handleOrgSwitch = useCallback(() => {
+    void restore();
+  }, [restore]);
+
   return user ? (
-    <BoardProvider key={user._id}>
-      <Shell />
-    </BoardProvider>
+    <OrgProvider user={user} onOrgSwitch={handleOrgSwitch}>
+      <BoardProvider key={`${user._id}-${user.activeOrganization || 'personal'}`}>
+        <Shell />
+      </BoardProvider>
+    </OrgProvider>
   ) : (
     <Navigate to="/login" replace />
   );
@@ -1659,6 +1704,7 @@ import { ProtectedRoute } from './ProtectedRoute';
 const AuthPage = lazy(() => import('@/pages/AuthPage'));
 const BoardsPage = lazy(() => import('@/pages/BoardsPage'));
 const BoardPage = lazy(() => import('@/pages/BoardPage'));
+const OrgSettingsPage = lazy(() => import('@/pages/OrgSettingsPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 
 function SuspenseFallback() {
@@ -1674,6 +1720,7 @@ export function AppRoutes() {
         <Route element={<ProtectedRoute />}>
           <Route path="/boards" element={<BoardsPage />} />
           <Route path="/boards/:boardId" element={<BoardPage />} />
+          <Route path="/organizations/settings" element={<OrgSettingsPage />} />
         </Route>
         <Route path="/" element={<Navigate to="/boards" replace />} />
         <Route path="*" element={<NotFoundPage />} />
@@ -1687,12 +1734,15 @@ export function AppRoutes() {
 
 ```jsx
 import { useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { errorMessage } from '@/utils/errors';
-export function TitleForm({ label, initial = '', busy, maxLength = 120, onSubmit }) {
+
+export function TitleForm({ label, initial = '', busy, maxLength = 120, placeholder, onSubmit }) {
   const [title, setTitle] = useState(initial);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
+
   return (
     <form
       className="inline-form"
@@ -1719,14 +1769,21 @@ export function TitleForm({ label, initial = '', busy, maxLength = 120, onSubmit
       <input
         disabled={busy || saving}
         aria-label={label}
-        placeholder={label}
+        placeholder={placeholder || label}
         required
         maxLength={maxLength}
         value={title}
-        onChange={(event) => setTitle(event.target.value)}
+        onChange={(event) => {
+          setTitle(event.target.value);
+          if (error) setError('');
+        }}
       />
       <button className="btn btn-primary" disabled={busy || saving}>
-        {saving && <span className="spinner spinner-sm" aria-hidden="true" />}
+        {saving ? (
+          <span className="spinner spinner-sm" aria-hidden="true" />
+        ) : (
+          <Plus size={15} aria-hidden="true" />
+        )}
         {saving ? 'Creating…' : label}
       </button>
       {error && <p role="alert">{error}</p>}
@@ -1739,31 +1796,97 @@ export function TitleForm({ label, initial = '', busy, maxLength = 120, onSubmit
 
 ```jsx
 import { useState } from 'react';
-import { Link, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet } from 'react-router-dom';
+import {
+  AlertCircle,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Moon,
+  RotateCw,
+  Settings,
+  Sun,
+  X,
+} from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/AuthContext';
 import { useBoards } from '@/features/boards/hooks/BoardContext';
+import { useOrg } from '@/features/organizations/hooks/OrgContext';
+import { OrgSwitcher } from '@/features/organizations/components/OrgSwitcher';
 import { useTheme } from '@/hooks/useTheme';
 import { errorMessage } from '@/utils/errors';
+import { BrandMark } from '@/components/common/BrandMark';
+
+function initialsFor(name) {
+  if (!name) return 'U';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
+}
 
 export function Shell() {
   const { user, signOut } = useAuth();
   const { error, clearError, live, loadList, loadBoard } = useBoards();
+  const { activeOrg } = useOrg();
   const { theme, toggleTheme } = useTheme();
   const [logoutError, setLogoutError] = useState('');
   const [signingOut, setSigningOut] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setLogoutError('');
+    try {
+      await signOut();
+    } catch (err) {
+      setLogoutError(errorMessage(err));
+    } finally {
+      setSigningOut(false);
+    }
+  };
 
   return (
-    <>
+    <div className="app-shell">
       <a className="skip-link" href="#main-content">
         Skip to main content
       </a>
+
       <header className="topbar">
-        <Link className="brand" to="/boards">
-          Flowboard<span> / </span>
-        </Link>
-        <div className="actions">
+        <div className="topbar-left">
+          <Link className="brand" to="/boards" onClick={() => setMobileMenuOpen(false)}>
+            <BrandMark size={26} />
+            <span className="brand-name">Flowboard</span>
+          </Link>
+
+          <span className="topbar-divider" aria-hidden="true" />
+
+          <div className="topbar-desktop-org">
+            <OrgSwitcher />
+          </div>
+
+          <nav className="topbar-nav" aria-label="Workspace navigation">
+            <NavLink
+              to="/boards"
+              className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+            >
+              <LayoutGrid size={14} aria-hidden="true" />
+              Boards
+            </NavLink>
+            {activeOrg && (
+              <NavLink
+                to="/organizations/settings"
+                className={({ isActive }) => `nav-pill ${isActive ? 'active' : ''}`}
+              >
+                <Settings size={14} aria-hidden="true" />
+                Team
+              </NavLink>
+            )}
+          </nav>
+        </div>
+
+        <div className="topbar-right">
           <span
-            className="live-indicator"
+            className={`live-indicator ${live ? 'is-live' : 'is-offline'}`}
             aria-live="polite"
             title={
               live
@@ -1772,55 +1895,151 @@ export function Shell() {
             }
           >
             <span className={`live-dot${live ? '' : ' offline'}`} aria-hidden="true" />
-            {live ? 'Live' : 'Realtime off'}
+            <span className="live-text">{live ? 'Live' : 'Realtime off'}</span>
           </span>
+
           <button
+            type="button"
             className="theme-toggle"
             onClick={toggleTheme}
             aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
             title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
           >
-            {theme === 'dark' ? '☀️' : '🌙'}
+            {theme === 'dark' ? (
+              <Sun size={16} aria-hidden="true" />
+            ) : (
+              <Moon size={16} aria-hidden="true" />
+            )}
           </button>
-          <span>{user?.name}</span>
+
+          <div className="topbar-user" title={user?.email || user?.name}>
+            <span className="avatar-chip" aria-hidden="true">
+              {initialsFor(user?.name)}
+            </span>
+            <span className="topbar-user-name">{user?.name}</span>
+          </div>
+
           <button
-            className="btn btn-ghost btn-sm"
+            type="button"
+            className="btn btn-ghost btn-sm topbar-signout"
             disabled={signingOut}
-            onClick={async () => {
-              if (signingOut) return;
-              setSigningOut(true);
-              setLogoutError('');
-              try {
-                await signOut();
-              } catch (err) {
-                setLogoutError(errorMessage(err));
-              } finally {
-                setSigningOut(false);
-              }
-            }}
+            onClick={handleSignOut}
           >
+            <LogOut size={14} aria-hidden="true" />
             {signingOut ? 'Signing out…' : 'Sign out'}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon mobile-menu-toggle"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+          >
+            {mobileMenuOpen ? (
+              <X size={18} aria-hidden="true" />
+            ) : (
+              <Menu size={18} aria-hidden="true" />
+            )}
           </button>
         </div>
       </header>
-      {(error || logoutError) && (
-        <div className="error-banner" role="alert">
-          <span>{error || logoutError}</span>
-          <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              clearError();
-              setLogoutError('');
-              void loadList();
-              void loadBoard();
-            }}
-          >
-            Reload
-          </button>
+
+      {mobileMenuOpen && (
+        <div className="mobile-drawer" role="region" aria-label="Mobile workspace menu">
+          <div className="mobile-drawer-section">
+            <div className="mobile-drawer-user">
+              <span className="avatar-chip" aria-hidden="true">
+                {initialsFor(user?.name)}
+              </span>
+              <div>
+                <div className="mobile-drawer-name">{user?.name}</div>
+                {user?.email && <div className="mobile-drawer-email">{user.email}</div>}
+              </div>
+            </div>
+          </div>
+
+          <div className="mobile-drawer-section">
+            <span className="mobile-drawer-label">Workspace</span>
+            <OrgSwitcher onNavigate={() => setMobileMenuOpen(false)} />
+          </div>
+
+          <nav className="mobile-drawer-links" aria-label="Mobile navigation">
+            <NavLink
+              to="/boards"
+              className={({ isActive }) => `mobile-nav-link ${isActive ? 'active' : ''}`}
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              <LayoutGrid size={16} aria-hidden="true" />
+              Boards
+            </NavLink>
+            {activeOrg && (
+              <NavLink
+                to="/organizations/settings"
+                className={({ isActive }) => `mobile-nav-link ${isActive ? 'active' : ''}`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <Settings size={16} aria-hidden="true" />
+                Organization settings
+              </NavLink>
+            )}
+          </nav>
+
+          <div className="mobile-drawer-footer">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={toggleTheme}>
+              {theme === 'dark' ? <Sun size={14} /> : <Moon size={14} />}
+              {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={signingOut}
+              onClick={handleSignOut}
+            >
+              <LogOut size={14} aria-hidden="true" />
+              {signingOut ? 'Signing out…' : 'Sign out'}
+            </button>
+          </div>
         </div>
       )}
+
+      {(error || logoutError) && (
+        <div className="error-banner" role="alert">
+          <div className="error-banner-content">
+            <AlertCircle size={16} aria-hidden="true" />
+            <span>{error || logoutError}</span>
+          </div>
+          <div className="error-banner-actions">
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                clearError();
+                setLogoutError('');
+                void loadList();
+                void loadBoard();
+              }}
+            >
+              <RotateCw size={13} aria-hidden="true" />
+              Reload
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon btn-sm"
+              aria-label="Dismiss error"
+              onClick={() => {
+                clearError();
+                setLogoutError('');
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <Outlet />
-    </>
+    </div>
   );
 }
 ```
@@ -1828,11 +2047,40 @@ export function Shell() {
 ### File: `client/src/pages/AuthPage.jsx`
 
 ```jsx
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useId, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import {
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Layers,
+  Lock,
+  LogIn,
+  Mail,
+  Moon,
+  Radio,
+  ShieldCheck,
+  Sun,
+  User,
+  UserPlus,
+} from 'lucide-react';
 import { useAuth } from '@/features/auth/hooks/AuthContext';
 import { useTheme } from '@/hooks/useTheme';
 import { errorMessage } from '@/utils/errors';
+import { BrandMark } from '@/components/common/BrandMark';
+import { StaticFlowIllustration } from '@/features/auth/components/StaticFlowIllustration';
+import { useGsapEntrance } from '@/utils/motion';
+
+const SpatialFlowCanvas = lazy(() => import('@/features/auth/components/SpatialFlowCanvas'));
+
+const PASSWORD_CHECKS = [
+  { label: '8–72 characters', test: (v) => v.length >= 8 && v.length <= 72 },
+  { label: 'Starts with uppercase', test: (v) => /^[A-Z]/.test(v) },
+  { label: 'Includes a number', test: (v) => /\d/.test(v) },
+  { label: 'Includes a symbol', test: (v) => /[^A-Za-z0-9]/.test(v) },
+];
 
 export default function AuthPage({ mode }) {
   const { user, signIn, registerAccount } = useAuth();
@@ -1841,30 +2089,103 @@ export default function AuthPage({ mode }) {
   const location = useLocation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [passwordDraft, setPasswordDraft] = useState('');
   const pending = useRef(false);
+  const shellRef = useRef(null);
+  const nameId = useId();
+  const emailId = useId();
+  const passwordId = useId();
   const register = mode === 'register';
+
+  useGsapEntrance(shellRef, '.auth-stagger', mode, { y: 8, stagger: 0.03, duration: 0.28 });
 
   if (user) return <Navigate to="/boards" replace />;
 
   return (
-    <main id="main-content" tabIndex={-1} className="auth-page">
-      <div className="auth-intro">
-        <p className="eyebrow">FLOWBOARD / YOUR WORK, IN VIEW</p>
-        <h1>
-          A little structure.
-          <br />A lot more progress.
-        </h1>
-        <p>Turn a collection of tasks into a clear path forward.</p>
-      </div>
-      <div style={{ position: 'relative' }}>
-        <button
-          className="theme-toggle"
-          onClick={toggleTheme}
-          aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-          style={{ position: 'absolute', top: '16px', right: '16px' }}
-        >
-          {theme === 'dark' ? '☀️' : '🌙'}
-        </button>
+    <main id="main-content" tabIndex={-1} className="auth-page" ref={shellRef}>
+      <section className="auth-showcase" aria-label="Flowboard workspace overview">
+        <div className="auth-showcase-inner">
+          <div className="auth-brand-row auth-stagger">
+            <BrandMark size={30} />
+            <span className="auth-brand-wordmark">Flowboard</span>
+          </div>
+
+          <div className="auth-headline-block auth-stagger">
+            <p className="eyebrow">STRUCTURED TASK ORCHESTRATION</p>
+            <h1>
+              Calm structure for <span className="auth-accent-line">work that actually ships.</span>
+            </h1>
+            <p className="auth-showcase-copy">
+              Organize projects across boards, columns, priorities, due dates, and shared team
+              workspaces with live session synchronization.
+            </p>
+          </div>
+
+          <div className="auth-canvas-stage auth-stagger">
+            <Suspense fallback={<StaticFlowIllustration />}>
+              <SpatialFlowCanvas />
+            </Suspense>
+          </div>
+
+          <ul className="auth-capability-list auth-stagger" aria-label="Core capabilities">
+            <li>
+              <Radio size={15} aria-hidden="true" />
+              <span>Real-time multi-tab board sync</span>
+            </li>
+            <li>
+              <Layers size={15} aria-hidden="true" />
+              <span>Workflow presets &amp; drag-and-drop</span>
+            </li>
+            <li>
+              <ShieldCheck size={15} aria-hidden="true" />
+              <span>Role-scoped team sharing</span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section className="auth-panel">
+        <div className="auth-panel-top">
+          <div className="auth-mobile-brand" aria-hidden="true">
+            <BrandMark size={24} />
+            <span>Flowboard</span>
+          </div>
+
+          <nav className="auth-mode-switch" aria-label="Authentication mode">
+            <Link
+              to="/login"
+              className={!register ? 'active' : ''}
+              aria-current={!register ? 'page' : undefined}
+            >
+              <LogIn size={13} aria-hidden="true" />
+              <span>Sign in</span>
+            </Link>
+            <Link
+              to="/register"
+              className={register ? 'active' : ''}
+              aria-current={register ? 'page' : undefined}
+            >
+              <UserPlus size={13} aria-hidden="true" />
+              <span>Create account</span>
+            </Link>
+          </nav>
+
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+          >
+            {theme === 'dark' ? (
+              <Sun size={16} aria-hidden="true" />
+            ) : (
+              <Moon size={16} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+
         <form
           className="auth-form"
           onSubmit={async (event) => {
@@ -1882,6 +2203,7 @@ export default function AuthPage({ mode }) {
             try {
               if (register) {
                 await registerAccount(input);
+                setPasswordDraft('');
                 navigate('/login', { replace: true, state: { registered: true } });
               } else {
                 await signIn(input);
@@ -1894,68 +2216,135 @@ export default function AuthPage({ mode }) {
             }
           }}
         >
-          <h2>{register ? 'Create your account' : 'Welcome back'}</h2>
-          {!register && location.state?.registered && (
-            <p role="status" style={{ color: 'var(--color-success)', fontSize: 'var(--text-sm)' }}>
-              ✓ Account created successfully. Please sign in.
+          <div className="auth-form-header">
+            <h2>{register ? 'Create your account' : 'Welcome back'}</h2>
+            <p className="muted">
+              {register
+                ? 'Set up your credentials to start organizing boards.'
+                : 'Sign in with your email and password to continue.'}
             </p>
+          </div>
+
+          {!register && location.state?.registered && (
+            <div className="status-banner status-success" role="status">
+              <CheckCircle2 size={16} aria-hidden="true" />
+              <span>Account created successfully. Please sign in.</span>
+            </div>
           )}
+
           {register && (
-            <label>
-              Name
-              <input disabled={busy} name="name" required maxLength={80} autoComplete="name" />
-            </label>
+            <div className="field-group">
+              <label htmlFor={nameId}>Name</label>
+              <div className="input-shell">
+                <User size={15} className="input-leading-icon" aria-hidden="true" />
+                <input
+                  id={nameId}
+                  disabled={busy}
+                  name="name"
+                  required
+                  maxLength={80}
+                  autoComplete="name"
+                  placeholder="Alex Mercer"
+                />
+              </div>
+            </div>
           )}
-          <label>
-            Email
-            <input
-              disabled={busy}
-              name="email"
-              type="email"
-              required
-              maxLength={254}
-              autoComplete="email"
-            />
-          </label>
-          <label>
-            Password
-            <input
-              disabled={busy}
-              name="password"
-              type="password"
-              required
-              minLength={8}
-              maxLength={72}
-              autoComplete={register ? 'new-password' : 'current-password'}
-              {...(register
-                ? {
-                    pattern: '[A-Z](?=.*[0-9])(?=.*[^A-Za-z0-9]).{7,71}',
-                    title:
-                      'Start with a capital letter and include letters, a number, and 1 special character',
-                  }
-                : {})}
-            />
-          </label>
+
+          <div className="field-group">
+            <label htmlFor={emailId}>Email</label>
+            <div className="input-shell">
+              <Mail size={15} className="input-leading-icon" aria-hidden="true" />
+              <input
+                id={emailId}
+                disabled={busy}
+                name="email"
+                type="email"
+                required
+                maxLength={254}
+                autoComplete="email"
+                placeholder="you@company.com"
+              />
+            </div>
+          </div>
+
+          <div className="field-group">
+            <label htmlFor={passwordId}>Password</label>
+            <div className="input-shell has-trailing">
+              <Lock size={15} className="input-leading-icon" aria-hidden="true" />
+              <input
+                id={passwordId}
+                disabled={busy}
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={8}
+                maxLength={72}
+                autoComplete={register ? 'new-password' : 'current-password'}
+                placeholder={register ? 'Create a strong secret' : 'Enter your secret'}
+                onChange={register ? (e) => setPasswordDraft(e.target.value) : undefined}
+                {...(register
+                  ? {
+                      pattern: '[A-Z](?=.*[0-9])(?=.*[^A-Za-z0-9]).{7,71}',
+                      title:
+                        'Start with a capital letter and include letters, a number, and 1 special character',
+                    }
+                  : {})}
+              />
+              <button
+                type="button"
+                className="input-trailing-btn"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide characters' : 'Show characters'}
+                title={showPassword ? 'Hide' : 'Show'}
+              >
+                {showPassword ? (
+                  <EyeOff size={15} aria-hidden="true" />
+                ) : (
+                  <Eye size={15} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+
           {register && (
-            <small style={{ color: 'var(--color-text-muted)' }}>
-              Start with a capital letter. Include letters, a number, and 1 special character (8–72
-              characters).
-            </small>
+            <div className="password-rules" aria-label="Password requirements">
+              <small className="password-rules-hint">
+                Start with a capital letter. Include letters, a number, and 1 special character
+                (8–72 characters).
+              </small>
+              <ul className="password-checklist">
+                {PASSWORD_CHECKS.map((rule) => {
+                  const passed = rule.test(passwordDraft);
+                  return (
+                    <li key={rule.label} className={passed ? 'passed' : ''}>
+                      <Check size={12} aria-hidden="true" />
+                      <span>{rule.label}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
+
           {error && (
             <div className="error" role="alert">
               {error}
             </div>
           )}
-          <button className="btn btn-primary btn-lg" disabled={busy}>
+
+          <button type="submit" className="btn btn-primary btn-lg auth-submit" disabled={busy}>
             {busy && <span className="spinner spinner-sm" aria-hidden="true" />}
-            {busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}
+            <span>{busy ? 'Please wait…' : register ? 'Create account' : 'Sign in'}</span>
+            {!busy && <ArrowRight size={16} aria-hidden="true" />}
           </button>
-          <Link to={register ? '/login' : '/register'}>
-            {register ? 'Already registered? Sign in' : 'Create an account'}
-          </Link>
+
+          <p className="auth-footer-link">
+            <Link to={register ? '/login' : '/register'}>
+              {register ? 'Already registered? Sign in' : 'Create an account'}
+            </Link>
+          </p>
         </form>
-      </div>
+      </section>
     </main>
   );
 }
@@ -1964,37 +2353,104 @@ export default function AuthPage({ mode }) {
 ### File: `client/src/pages/BoardPage.jsx`
 
 ```jsx
-import { useEffect } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Calendar,
+  Edit3,
+  Eye,
+  FileText,
+  Filter,
+  FilterX,
+  Pencil,
+  Search,
+  Shield,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { boardsApi as api } from '@/features/boards/boards.api';
 import { useBoards } from '@/features/boards/hooks/BoardContext';
 import { Kanban } from '@/features/boards/components/Kanban';
+import { ShareBoard } from '@/features/boards/components/ShareBoard';
+import { ConfirmDialog, PromptDialog } from '@/components/common/Modal';
+import { CustomSelect } from '@/components/common/CustomSelect';
+import { useToast } from '@/components/common/ToastContext';
+import { priorities } from '@shared/constants';
+
+const PRIORITY_OPTIONS = [
+  { id: 'all', label: 'All priorities' },
+  ...priorities.map((p) => ({
+    id: p,
+    label: p[0].toUpperCase() + p.slice(1),
+    dot: p,
+  })),
+];
+
+const DUE_OPTIONS = [
+  { id: 'all', label: 'Any due date' },
+  { id: 'overdue', label: 'Overdue', dot: 'urgent' },
+  { id: 'due-soon', label: 'Due soon', dot: 'medium' },
+];
+
+function RoleBadge({ role }) {
+  if (!role) return null;
+  const Icon = role === 'owner' ? Shield : role === 'editor' ? Edit3 : Eye;
+  const label = role === 'owner' ? 'Owner' : role === 'editor' ? 'Editor' : 'Viewer';
+  return (
+    <span className="badge badge-role">
+      <Icon size={12} aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
 
 export default function BoardPage() {
   const { boardId } = useParams();
   const navigate = useNavigate();
-  const { board, loadingBoard, busy, run, selectBoard } = useBoards();
+  const toast = useToast();
+  const { board, boardRole, loadingBoard, busy, run, selectBoard } = useBoards();
+
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [descOpen, setDescOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const [dueFilter, setDueFilter] = useState('all');
+
+  const canEdit = boardRole === 'owner' || boardRole === 'editor';
+  const isOwner = boardRole === 'owner';
 
   useEffect(() => {
     selectBoard(boardId ?? null);
+    setSearch('');
+    setPriorityFilter('all');
+    setDueFilter('all');
     return () => selectBoard(null);
   }, [boardId, selectBoard]);
 
+  const cardTotals = useMemo(() => {
+    if (!board?.columns) return { total: 0, columns: 0 };
+    return {
+      columns: board.columns.length,
+      total: board.columns.reduce((sum, col) => sum + (col.cards?.length || 0), 0),
+    };
+  }, [board]);
+
+  const hasActiveFilter = Boolean(search.trim()) || priorityFilter !== 'all' || dueFilter !== 'all';
+
   if (loadingBoard)
     return (
-      <main id="main-content" tabIndex={-1} className="board-page" role="status">
-        <div className="skeleton skeleton-title" style={{ width: '120px' }} />
-        <div style={{ marginTop: '24px' }}>
-          <div className="skeleton skeleton-title" />
-          <div className="skeleton skeleton-text" style={{ width: '40%', marginTop: '8px' }} />
+      <main id="main-content" tabIndex={-1} className="board-page" role="status" aria-busy="true">
+        <div className="skeleton skeleton-title" style={{ width: '110px', height: '16px' }} />
+        <div style={{ marginTop: '20px' }}>
+          <div className="skeleton skeleton-title" style={{ width: '280px' }} />
+          <div className="skeleton skeleton-text" style={{ width: '36%', marginTop: '8px' }} />
         </div>
-        <div style={{ display: 'flex', gap: '20px', marginTop: '32px' }}>
+        <div className="board-skeleton-lanes">
           {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="skeleton"
-              style={{ width: '320px', height: '300px', borderRadius: '14px' }}
-            />
+            <div key={i} className="skeleton board-skeleton-lane" />
           ))}
         </div>
       </main>
@@ -2004,25 +2460,15 @@ export default function BoardPage() {
     return (
       <main id="main-content" tabIndex={-1} className="page">
         <div className="empty-state">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="10" />
-            <line x1="15" y1="9" x2="9" y2="15" />
-            <line x1="9" y1="9" x2="15" y2="15" />
-          </svg>
+          <div className="empty-state-icon" aria-hidden="true">
+            <AlertCircle size={28} />
+          </div>
           <h3>Board unavailable</h3>
           <p>
             The board could not be opened. It may have been deleted or belong to another account.
           </p>
           <Link to="/boards" className="btn btn-primary">
+            <ArrowLeft size={15} aria-hidden="true" />
             Back to boards
           </Link>
         </div>
@@ -2031,76 +2477,203 @@ export default function BoardPage() {
 
   return (
     <main id="main-content" tabIndex={-1} className="board-page">
-      <Link to="/boards" className="back-link">
-        ← All boards
-      </Link>
-      <div className="board-heading">
-        <div>
-          <p className="eyebrow">KEEP THINGS MOVING</p>
-          <h1>{board.title}</h1>
-          {board.description && <p className="muted">{board.description}</p>}
+      <div className="board-header-shell">
+        <div className="board-breadcrumb-row">
+          <Link to="/boards" className="back-link">
+            <ArrowLeft size={14} aria-hidden="true" />
+            All boards
+          </Link>
+          <div className="board-meta-strip">
+            <RoleBadge role={boardRole} />
+            <span className="meta-chip mono">
+              {cardTotals.columns} {cardTotals.columns === 1 ? 'col' : 'cols'} · {cardTotals.total}{' '}
+              {cardTotals.total === 1 ? 'card' : 'cards'}
+            </span>
+          </div>
         </div>
-        <div className="actions">
-          <button
-            className="btn btn-secondary btn-sm"
-            disabled={busy}
-            onClick={() => {
-              const title = window.prompt('Board name', board.title);
-              if (title?.trim()) void run(() => api.updateBoard(board._id, { title }, board.__v));
-            }}
-          >
-            ✏️ Rename
-          </button>
-          <button
-            className="btn btn-secondary btn-sm"
-            disabled={busy}
-            onClick={() => {
-              const description = window.prompt('Board description', board.description);
-              if (description !== null)
-                void run(() => api.updateBoard(board._id, { description }, board.__v));
-            }}
-          >
-            📝 Description
-          </button>
 
-          <button
-            className="btn btn-danger btn-sm"
-            disabled={busy}
-            onClick={async () => {
-              if (!window.confirm('Delete this board and every column and card in it?')) return;
-              const result = await run(async () => {
-                await api.deleteBoard(board._id, board.__v);
-                selectBoard(null);
-                return true;
-              });
-              if (result) navigate('/boards');
-            }}
-          >
-            🗑️ Delete
-          </button>
+        <div className="board-heading">
+          <div className="board-heading-copy">
+            <h1>{board.title}</h1>
+            {board.description && <p className="board-description">{board.description}</p>}
+          </div>
+
+          <div className="actions">
+            <ShareBoard board={board} boardRole={boardRole} busy={busy} />
+            {canEdit && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy}
+                  onClick={() => setRenameOpen(true)}
+                >
+                  <Pencil size={13} aria-hidden="true" />
+                  Rename
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy}
+                  onClick={() => setDescOpen(true)}
+                >
+                  <FileText size={13} aria-hidden="true" />
+                  Description
+                </button>
+              </>
+            )}
+            {isOwner && (
+              <button
+                type="button"
+                className="btn btn-danger btn-sm"
+                disabled={busy}
+                onClick={() => setDeleteOpen(true)}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="board-toolbar">
+          <div className="board-filter-controls">
+            <div className="search-field search-field-sm">
+              <Search size={14} className="search-field-icon" aria-hidden="true" />
+              <input
+                type="search"
+                aria-label="Filter cards"
+                placeholder="Filter cards or labels…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="search-field-clear"
+                  aria-label="Clear card filter"
+                  onClick={() => setSearch('')}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <CustomSelect
+              size="sm"
+              label="Filter by priority"
+              value={priorityFilter}
+              onChange={setPriorityFilter}
+              options={PRIORITY_OPTIONS}
+              icon={<Filter size={13} />}
+            />
+
+            <CustomSelect
+              size="sm"
+              label="Filter by due status"
+              value={dueFilter}
+              onChange={setDueFilter}
+              options={DUE_OPTIONS}
+              icon={<Calendar size={13} />}
+            />
+
+            {hasActiveFilter && (
+              <button
+                type="button"
+                className="btn filter-reset-btn"
+                onClick={() => {
+                  setSearch('');
+                  setPriorityFilter('all');
+                  setDueFilter('all');
+                }}
+              >
+                <FilterX size={14} aria-hidden="true" />
+                <span>Clear filters</span>
+              </button>
+            )}
+          </div>
+
+          <div className="board-toolbar-status">
+            {busy ? (
+              <span className="saving-pill" role="status">
+                <span className="spinner spinner-sm" aria-hidden="true" />
+                Saving changes…
+              </span>
+            ) : (
+              <p className="board-hint">
+                {!canEdit
+                  ? 'View-only access enabled.'
+                  : hasActiveFilter
+                    ? 'Clear filters to reorder cards by drag-and-drop.'
+                    : 'Drag handle or Move menu · Space + arrows for keyboard.'}
+              </p>
+            )}
+          </div>
         </div>
       </div>
-      <p className="muted" style={{ fontSize: 'var(--text-sm)', marginTop: 'var(--space-3)' }}>
-        Drag a card by its handle, or use the Move to menu. Keyboard: Space to lift, arrows to move,
-        Space to drop.
-      </p>
-      {busy && (
-        <p
-          role="status"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            marginTop: '12px',
-            fontSize: 'var(--text-sm)',
-            color: 'var(--color-primary-500)',
-          }}
-        >
-          <span className="spinner spinner-sm" aria-hidden="true" />
-          Saving changes…
-        </p>
-      )}
-      <Kanban key={board._id} board={board} />
+
+      <Kanban
+        key={board._id}
+        board={board}
+        readOnly={!canEdit}
+        filter={{ query: search, priority: priorityFilter, due: dueFilter }}
+      />
+
+      <PromptDialog
+        open={renameOpen}
+        title="Rename board"
+        label="Board name"
+        initialValue={board.title}
+        maxLength={120}
+        submitLabel="Save name"
+        busy={busy}
+        onSubmit={async (title) => {
+          const ok = await run(() => api.updateBoard(board._id, { title }, board.__v));
+          if (ok) toast.success('Board renamed');
+          return Boolean(ok);
+        }}
+        onClose={() => setRenameOpen(false)}
+      />
+
+      <PromptDialog
+        open={descOpen}
+        title="Board description"
+        label="Description"
+        initialValue={board.description || ''}
+        placeholder="Describe goals, sprint scope, or team conventions…"
+        multiline
+        allowEmpty
+        maxLength={2000}
+        submitLabel="Save description"
+        busy={busy}
+        onSubmit={async (description) => {
+          const ok = await run(() => api.updateBoard(board._id, { description }, board.__v));
+          if (ok) toast.success('Board description updated');
+          return Boolean(ok);
+        }}
+        onClose={() => setDescOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete board"
+        message={`Delete "${board.title}" along with all columns, cards, and comments? This cannot be undone.`}
+        confirmLabel="Delete board"
+        busy={busy}
+        onConfirm={async () => {
+          const result = await run(async () => {
+            await api.deleteBoard(board._id, board.__v);
+            selectBoard(null);
+            return true;
+          });
+          if (result) {
+            setDeleteOpen(false);
+            toast.info(`Deleted "${board.title}"`);
+            navigate('/boards');
+          }
+        }}
+        onClose={() => setDeleteOpen(false)}
+      />
     </main>
   );
 }
@@ -2109,83 +2682,267 @@ export default function BoardPage() {
 ### File: `client/src/pages/BoardsPage.jsx`
 
 ```jsx
-import { useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Clock,
+  Kanban as KanbanIcon,
+  LayoutGrid,
+  List,
+  RotateCcw,
+  Search,
+  Settings,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { boardsApi as api } from '@/features/boards/boards.api';
 import { useBoards } from '@/features/boards/hooks/BoardContext';
+import { useOrg } from '@/features/organizations/hooks/OrgContext';
 import { boardTemplates } from '@shared/constants';
 import { TitleForm } from '@/components/common/TitleForm';
 import { CustomSelect } from '@/components/common/CustomSelect';
+import { useToast } from '@/components/common/ToastContext';
+import { useGsapEntrance } from '@/utils/motion';
+
+function formatRelative(dateInput) {
+  if (!dateInput) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(dateInput).getTime()) / 1000));
+  if (diffSec < 60) return 'Updated just now';
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `Updated ${min}m ago`;
+  const hrs = Math.floor(min / 60);
+  if (hrs < 24) return `Updated ${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `Updated ${days}d ago`;
+  return `Updated ${new Date(dateInput).toLocaleDateString()}`;
+}
 
 export default function BoardsPage() {
-  const { boards, page, pages, changePage, loadingList, busy, run } = useBoards();
+  const { boards, page, pages, total, changePage, loadingList, busy, run } = useBoards();
+  const { activeOrg } = useOrg();
+  const toast = useToast();
   const navigate = useNavigate();
   const [template, setTemplate] = useState('kanban');
+  const [query, setQuery] = useState('');
+  const [viewMode, setViewMode] = useState('grid');
+  const gridRef = useRef(null);
+
+  const selectedTemplate = useMemo(
+    () => boardTemplates.find((t) => t.id === template) || boardTemplates[0],
+    [template],
+  );
+
+  const filteredBoards = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return boards;
+    return boards.filter(
+      (b) =>
+        b.title.toLowerCase().includes(q) ||
+        (b.description && b.description.toLowerCase().includes(q)),
+    );
+  }, [boards, query]);
+
+  useGsapEntrance(gridRef, '.board-tile', `${loadingList}-${page}-${viewMode}`, {
+    y: 12,
+    stagger: 0.04,
+    duration: 0.36,
+  });
+
+  const boardCount = total || boards.length;
 
   return (
-    <main id="main-content" tabIndex={-1} className="page">
-      <p className="eyebrow">YOUR WORKSPACE</p>
-      <h1>
-        Make room for your <span className="gradient-text">next idea.</span>
-      </h1>
-      <p className="muted">Create a board, break things down, and keep moving.</p>
+    <main id="main-content" tabIndex={-1} className="page boards-page">
+      <header className="workspace-hero">
+        <div className="workspace-hero-copy">
+          <div className="workspace-eyebrow-row">
+            <span className="eyebrow">{activeOrg ? activeOrg.name : 'PERSONAL WORKSPACE'}</span>
+            {activeOrg && (
+              <span className="badge badge-label">
+                <Building2 size={11} aria-hidden="true" />
+                {activeOrg.role}
+              </span>
+            )}
+          </div>
+          <h1>{activeOrg ? `${activeOrg.name} boards` : 'Your project boards'}</h1>
+          <p className="muted">
+            Create structured Kanban boards, customize columns, and move work forward in real time.
+          </p>
+        </div>
 
-      <div className="board-create">
-        <div className="template-select">
-          <span className="template-select-label">Template</span>
-          <CustomSelect
-            disabled={busy}
-            value={template}
-            onChange={(val) => setTemplate(val)}
-            options={boardTemplates}
+        <div className="workspace-hero-meta">
+          <div className="stat-pill">
+            <span className="stat-pill-value">{loadingList ? '—' : boardCount}</span>
+            <span className="stat-pill-label">{boardCount === 1 ? 'Board' : 'Boards'}</span>
+          </div>
+          {activeOrg && (
+            <Link to="/organizations/settings" className="btn btn-secondary btn-sm">
+              <Settings size={14} aria-hidden="true" />
+              Manage team
+            </Link>
+          )}
+        </div>
+      </header>
+
+      <section className="create-studio" aria-label="Create a new board">
+        <div className="create-studio-header">
+          <div className="create-studio-title">
+            <Sparkles size={15} className="create-studio-icon" aria-hidden="true" />
+            <span>Start a new board</span>
+          </div>
+          <div className="template-preview-pills" aria-label="Selected template columns">
+            {selectedTemplate.columns.map((col, idx) => (
+              <span key={col} className="template-col-pill">
+                <span className="template-col-step">{idx + 1}</span>
+                {col}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <div className="board-create">
+          <div className="template-select">
+            <span className="template-select-label">Template</span>
+            <CustomSelect
+              disabled={busy}
+              value={template}
+              onChange={(val) => setTemplate(val)}
+              options={boardTemplates}
+              label="Board template"
+            />
+          </div>
+          <TitleForm
+            label="Create board"
+            placeholder="Name your board (e.g., Q4 Product Launch)"
+            busy={busy}
+            onSubmit={async (title) => {
+              const result = await run(() => api.createBoard({ title, template }));
+              if (result) {
+                toast.success(`Created "${result.board.title}"`);
+                navigate(`/boards/${result.board._id}`);
+              }
+              return result;
+            }}
           />
         </div>
-        <TitleForm
-          label="Create board"
-          busy={busy}
-          onSubmit={async (title) => {
-            const result = await run(() => api.createBoard({ title, template }));
-            if (result) navigate(`/boards/${result.board._id}`);
-            return result;
-          }}
-        />
-      </div>
+      </section>
+
+      {(boards.length > 0 || query) && !loadingList && (
+        <div className="boards-toolbar">
+          <div className="search-field">
+            <Search size={15} className="search-field-icon" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Filter boards"
+              placeholder="Filter boards by title or description…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button
+                type="button"
+                className="search-field-clear"
+                aria-label="Clear filter"
+                onClick={() => setQuery('')}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div className="boards-toolbar-right">
+            <span className="boards-count-hint">
+              Showing {filteredBoards.length} of {boards.length}
+            </span>
+            <div className="view-toggle" role="group" aria-label="Board layout">
+              <button
+                type="button"
+                className={`view-toggle-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                aria-label="Grid view"
+                aria-pressed={viewMode === 'grid'}
+                onClick={() => setViewMode('grid')}
+              >
+                <LayoutGrid size={15} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={`view-toggle-btn ${viewMode === 'list' ? 'active' : ''}`}
+                aria-label="List view"
+                aria-pressed={viewMode === 'list'}
+                onClick={() => setViewMode('list')}
+              >
+                <List size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {loadingList ? (
-        <div className="board-grid">
-          {[1, 2, 3].map((i) => (
+        <div className="board-grid" aria-busy="true" aria-label="Loading boards">
+          {[1, 2, 3, 4].map((i) => (
             <div key={i} className="skeleton skeleton-card" />
           ))}
         </div>
       ) : (
-        <div className="board-grid">
-          {boards.map((board) => (
+        <div ref={gridRef} className={viewMode === 'list' ? 'board-list' : 'board-grid'}>
+          {filteredBoards.map((board) => (
             <Link className="board-tile" key={board._id} to={`/boards/${board._id}`}>
-              <small>BOARD</small>
-              <h2>{board.title}</h2>
-              <p>{board.description || 'Open your board to get started'}</p>
-              <span className="board-tile-cta">Open board →</span>
+              <div className="board-tile-body">
+                <div className="board-tile-top">
+                  <span className="board-tile-kind">
+                    <KanbanIcon size={13} aria-hidden="true" />
+                    BOARD
+                  </span>
+                  {board.updatedAt && (
+                    <span className="board-tile-time">
+                      <Clock size={12} aria-hidden="true" />
+                      {formatRelative(board.updatedAt)}
+                    </span>
+                  )}
+                </div>
+                <h2>{board.title}</h2>
+                <p>
+                  {board.description || 'Open board to organize columns, cards, and timelines.'}
+                </p>
+              </div>
+              <span className="board-tile-cta">
+                Open board
+                <ArrowRight size={14} aria-hidden="true" />
+              </span>
             </Link>
           ))}
+
           {boards.length === 0 && (
             <div className="empty-state" style={{ gridColumn: '1 / -1' }}>
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <rect x="3" y="3" width="7" height="7" rx="1" />
-                <rect x="14" y="3" width="7" height="7" rx="1" />
-                <rect x="3" y="14" width="7" height="7" rx="1" />
-                <rect x="14" y="14" width="7" height="7" rx="1" />
-              </svg>
+              <div className="empty-state-icon" aria-hidden="true">
+                <KanbanIcon size={28} />
+              </div>
               <h3>No boards yet</h3>
-              <p>Your first board starts here. Give it a name above.</p>
+              <p>
+                Choose a workflow template above and enter a board name to spin up your first Kanban
+                workspace.
+              </p>
+            </div>
+          )}
+
+          {boards.length > 0 && filteredBoards.length === 0 && (
+            <div className="empty-state" style={{ gridColumn: '1 / -1' }}>
+              <div className="empty-state-icon" aria-hidden="true">
+                <Search size={26} />
+              </div>
+              <h3>No matching boards</h3>
+              <p>No boards matched &ldquo;{query}&rdquo; on this page.</p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setQuery('')}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+                <span>Clear search</span>
+              </button>
             </div>
           )}
         </div>
@@ -2194,21 +2951,25 @@ export default function BoardsPage() {
       {pages > 1 && (
         <nav className="pagination" aria-label="Board pages">
           <button
+            type="button"
             className="btn btn-secondary btn-sm"
             disabled={loadingList || page <= 1}
             onClick={() => changePage(page - 1)}
           >
-            ← Previous
+            <ArrowLeft size={14} aria-hidden="true" />
+            Previous
           </button>
-          <span aria-live="polite">
+          <span aria-live="polite" className="pagination-status">
             Page {page} of {pages}
           </span>
           <button
+            type="button"
             className="btn btn-secondary btn-sm"
             disabled={loadingList || page >= pages}
             onClick={() => changePage(page + 1)}
           >
-            Next →
+            Next
+            <ArrowRight size={14} aria-hidden="true" />
           </button>
         </nav>
       )}
@@ -2223,9 +2984,9 @@ export default function BoardsPage() {
 @import './variables.css';
 @import './animations.css';
 
-/* =========================================
-   Global Reset & Base
-   ========================================= */
+/* ==========================================================================
+   Reset & Base
+   ========================================================================== */
 *,
 *::before,
 *::after {
@@ -2237,6 +2998,7 @@ export default function BoardsPage() {
 html {
   color-scheme: light;
   scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
 }
 
 [data-theme='dark'] {
@@ -2248,10 +3010,11 @@ body {
   font-size: var(--text-base);
   line-height: var(--leading-normal);
   color: var(--color-text);
-  background: var(--color-bg);
+  background-color: var(--color-bg);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
 }
 
 button,
@@ -2262,34 +3025,33 @@ select {
   color: inherit;
 }
 
-/* =========================================
-   Focus & Accessibility
-   ========================================= */
+code,
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* ==========================================================================
+   Accessibility & Focus Rings
+   ========================================================================== */
 :focus-visible {
-  outline: 3px solid var(--color-primary-500);
-  outline-offset: 3px;
+  outline: 2px solid var(--color-primary-500);
+  outline-offset: 2px;
   border-radius: var(--radius-xs);
 }
 
-button,
-a,
-input,
-textarea,
-select {
-  outline-offset: 4px;
-}
-
 .skip-link {
-  position: absolute;
-  top: var(--space-2);
-  left: var(--space-2);
+  position: fixed;
+  top: var(--space-3);
+  left: var(--space-3);
   transform: translateY(-200%);
   background: var(--color-surface);
   color: var(--color-primary-600);
-  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  padding: var(--space-2) var(--space-4);
   border-radius: var(--radius-md);
   font-weight: var(--weight-semibold);
-  z-index: var(--z-modal);
+  font-size: var(--text-sm);
+  z-index: var(--z-toast);
   box-shadow: var(--shadow-lg);
   text-decoration: none;
   transition: transform var(--duration-fast) var(--ease-out);
@@ -2299,9 +3061,9 @@ select {
   transform: translateY(0);
 }
 
-/* =========================================
+/* ==========================================================================
    Typography
-   ========================================= */
+   ========================================================================== */
 h1,
 h2,
 h3,
@@ -2310,24 +3072,23 @@ h5,
 h6 {
   font-family: var(--font-heading);
   line-height: var(--leading-tight);
-  letter-spacing: -0.03em;
+  letter-spacing: -0.028em;
   overflow-wrap: anywhere;
+  color: var(--color-text);
 }
 
 h1 {
-  font-size: var(--text-4xl);
-  font-weight: var(--weight-extrabold);
-  line-height: 1.1;
-  margin-bottom: var(--space-4);
-}
-
-h2 {
-  font-size: var(--text-2xl);
+  font-size: var(--text-3xl);
   font-weight: var(--weight-bold);
 }
 
+h2 {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-semibold);
+}
+
 h3 {
-  font-size: var(--text-lg);
+  font-size: var(--text-base);
   font-weight: var(--weight-semibold);
 }
 
@@ -2336,651 +3097,19 @@ p {
 }
 
 a {
-  color: var(--color-primary-600);
+  color: var(--color-primary-500);
   text-decoration-thickness: 1px;
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
   transition: color var(--duration-fast) var(--ease-out);
 }
 
 a:hover {
-  color: var(--color-primary-500);
-}
-
-.gradient-text {
-  background: linear-gradient(135deg, var(--color-primary-500), var(--color-accent-500));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-}
-
-/* =========================================
-   Buttons
-   ========================================= */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  font-family: var(--font-body);
-  font-weight: var(--weight-medium);
-  font-size: var(--text-sm);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-4);
-  cursor: pointer;
-  position: relative;
-  overflow: hidden;
-  white-space: nowrap;
-  user-select: none;
-  transition:
-    background var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out),
-    transform var(--duration-fast) var(--ease-out),
-    box-shadow var(--duration-fast) var(--ease-out);
-}
-
-.btn:active {
-  transform: scale(0.97);
-}
-
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-}
-
-/* Primary button — gradient with shine */
-.btn-primary {
-  background: linear-gradient(135deg, var(--color-primary-600), var(--color-primary-500));
-  color: var(--color-text-inverse);
-  border-color: transparent;
-  box-shadow:
-    var(--shadow-sm),
-    0 0 0 0 var(--color-primary-500);
-}
-
-.btn-primary::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 60%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent, hsl(0 0% 100% / 0.15), transparent);
-  transform: translateX(-170%);
-  transition: transform 0.5s ease;
-}
-
-.btn-primary:hover:not(:disabled) {
-  box-shadow:
-    var(--shadow-md),
-    0 0 0 3px hsl(162 55% 35% / 0.15);
-}
-
-.btn-primary:hover:not(:disabled)::after {
-  transform: translateX(280%);
-}
-
-/* Secondary button */
-.btn-secondary {
-  background: var(--color-surface);
-  color: var(--color-text);
-  border-color: var(--color-border);
-}
-
-.btn-secondary:hover:not(:disabled) {
-  background: var(--color-bg);
-  border-color: var(--color-border-hover);
-}
-
-/* Ghost button */
-.btn-ghost {
-  background: transparent;
-  color: var(--color-text-secondary);
-  border-color: transparent;
-}
-
-.btn-ghost:hover:not(:disabled) {
-  background: var(--color-bg);
-  color: var(--color-text);
-}
-
-/* Danger button */
-.btn-danger {
-  background: var(--color-danger-500);
-  color: var(--color-text-inverse);
-  border-color: transparent;
-}
-
-.btn-danger:hover:not(:disabled) {
-  background: var(--color-danger-600);
-}
-
-/* Size variants */
-.btn-sm {
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--text-xs);
-  border-radius: var(--radius-sm);
-}
-
-.btn-lg {
-  padding: var(--space-3) var(--space-6);
-  font-size: var(--text-base);
-  border-radius: var(--radius-lg);
-}
-
-/* Icon-only button */
-.btn-icon {
-  padding: var(--space-2);
-  border-radius: var(--radius-md);
-  aspect-ratio: 1;
-  min-width: 36px;
-  min-height: 36px;
-}
-
-/* =========================================
-   Form Controls
-   ========================================= */
-input,
-textarea,
-select {
-  width: 100%;
-  min-width: 0;
-  background: var(--color-surface);
-  border: 1.5px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-3);
-  color: var(--color-text);
-  transition:
-    border-color var(--duration-fast) var(--ease-out),
-    box-shadow var(--duration-fast) var(--ease-out);
-}
-
-input:focus,
-textarea:focus,
-select:focus {
-  border-color: var(--color-primary-500);
-  box-shadow: 0 0 0 3px hsl(162 55% 35% / 0.1);
-  outline: none;
-}
-
-input::placeholder,
-textarea::placeholder {
-  color: var(--color-text-muted);
-}
-
-textarea {
-  min-height: 100px;
-  resize: vertical;
-}
-
-label {
-  display: grid;
-  gap: var(--space-1);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-secondary);
-}
-
-/* =========================================
-   Cards
-   ========================================= */
-.card {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-5);
-  box-shadow: var(--shadow-xs);
-  transition:
-    box-shadow var(--duration-normal) var(--ease-out),
-    transform var(--duration-normal) var(--ease-out),
-    border-color var(--duration-normal) var(--ease-out);
-}
-
-.card:hover {
-  box-shadow: var(--shadow-md);
-  transform: translateY(-2px);
-  border-color: var(--color-border-hover);
-}
-
-/* =========================================
-   Badges
-   ========================================= */
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-medium);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-full);
-  white-space: nowrap;
-  line-height: 1.4;
-}
-
-.badge-low {
-  background: hsl(210 40% 92%);
-  color: var(--color-priority-low);
-}
-
-.badge-medium {
-  background: hsl(38 85% 92%);
-  color: hsl(30 70% 38%);
-}
-
-.badge-high {
-  background: hsl(15 80% 92%);
-  color: var(--color-priority-high);
-}
-
-.badge-urgent {
-  background: hsl(0 70% 92%);
-  color: var(--color-priority-urgent);
-}
-
-.badge-label {
-  background: var(--color-primary-100);
-  color: var(--color-primary-700);
-}
-
-[data-theme='dark'] .badge-low {
-  background: hsl(210 30% 18%);
-}
-
-[data-theme='dark'] .badge-medium {
-  background: hsl(38 40% 18%);
-}
-
-[data-theme='dark'] .badge-high {
-  background: hsl(15 40% 18%);
-}
-
-[data-theme='dark'] .badge-urgent {
-  background: hsl(0 40% 18%);
-}
-
-[data-theme='dark'] .badge-label {
-  background: hsl(162 30% 16%);
-  color: var(--color-primary-300);
-}
-
-.badge-overdue {
-  background: var(--color-due-overdue-bg);
-  color: var(--color-due-overdue);
-  animation: pulse 2s ease-in-out infinite;
-}
-
-.badge-due-soon {
-  background: var(--color-due-soon-bg);
-  color: var(--color-due-soon);
-}
-
-.badge-upcoming {
-  background: var(--color-primary-100);
-  color: var(--color-primary-700);
-}
-
-/* =========================================
-   Skeleton Loader
-   ========================================= */
-.skeleton {
-  background: linear-gradient(
-    90deg,
-    var(--color-border) 25%,
-    hsl(0 0% 0% / 0.04) 50%,
-    var(--color-border) 75%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.5s infinite ease-in-out;
-  border-radius: var(--radius-sm);
-}
-
-.skeleton-text {
-  height: 14px;
-  width: 70%;
-  margin-bottom: var(--space-2);
-}
-
-.skeleton-title {
-  height: 22px;
-  width: 55%;
-  margin-bottom: var(--space-3);
-}
-
-.skeleton-card {
-  height: 120px;
-  border-radius: var(--radius-lg);
-}
-
-/* =========================================
-   Spinner
-   ========================================= */
-.spinner {
-  display: inline-block;
-  width: 20px;
-  height: 20px;
-  border: 2.5px solid var(--color-border);
-  border-top-color: var(--color-primary-500);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-
-.spinner-sm {
-  width: 16px;
-  height: 16px;
-  border-width: 2px;
-}
-
-.spinner-lg {
-  width: 32px;
-  height: 32px;
-  border-width: 3px;
-}
-
-/* =========================================
-   Full-page loader
-   ========================================= */
-.page-loader {
-  min-height: 100dvh;
-  display: grid;
-  place-items: center;
-  padding: var(--space-6);
-  background:
-    radial-gradient(circle at top, hsl(162 40% 18% / 0.45), transparent 42%), var(--color-bg);
-  animation: none;
-}
-
-.page-loader-card {
-  width: min(420px, 100%);
-  display: grid;
-  justify-items: center;
-  gap: var(--space-4);
-  padding: var(--space-10) var(--space-6);
-  text-align: center;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-lg);
-  animation: scaleIn var(--duration-slow) var(--ease-out);
-}
-
-.page-loader-mark {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--color-primary-700), var(--color-primary-500));
-  color: var(--color-text-inverse);
-  font-family: var(--font-display, inherit);
-  font-size: var(--text-2xl);
-  font-weight: var(--weight-semibold);
-  letter-spacing: -0.04em;
-}
-
-.page-loader-card h1 {
-  margin: 0;
-  font-size: var(--text-2xl);
-}
-
-.page-loader-card p {
-  margin: 0;
-  max-width: 32ch;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
-}
-
-.page-loader-card .btn {
-  margin-top: var(--space-2);
-}
-
-.page-loader-bar {
-  width: min(220px, 70%);
-  height: 4px;
-  overflow: hidden;
-  border-radius: var(--radius-full);
-  background: var(--color-border);
-}
-
-.page-loader-bar span {
-  display: block;
-  width: 40%;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-primary-500);
-  animation: pageLoaderSweep 1.2s var(--ease-out) infinite;
-}
-
-@keyframes pageLoaderSweep {
-  from {
-    transform: translateX(-120%);
-  }
-  to {
-    transform: translateX(320%);
-  }
-}
-
-/* =========================================
-   Toast Notifications
-   ========================================= */
-.toast-container {
-  position: fixed;
-  bottom: var(--space-6);
-  right: var(--space-6);
-  z-index: var(--z-toast);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  pointer-events: none;
-}
-
-.toast {
-  pointer-events: auto;
-  background: var(--color-surface-raised);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4) var(--space-5);
-  box-shadow: var(--shadow-lg);
-  min-width: 300px;
-  max-width: 420px;
-  animation: slideInRight var(--duration-normal) var(--ease-out);
-  position: relative;
-  overflow: hidden;
-}
-
-.toast-progress {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: var(--color-primary-500);
-  transform-origin: left;
-  animation: progressShrink 4s linear forwards;
-}
-
-.toast-error .toast-progress {
-  background: var(--color-danger-500);
-}
-
-.toast-success .toast-progress {
-  background: var(--color-success);
-}
-
-.toast-message {
-  font-size: var(--text-sm);
-  line-height: var(--leading-snug);
-}
-
-.toast-close {
-  position: absolute;
-  top: var(--space-2);
-  right: var(--space-2);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  border-radius: var(--radius-sm);
-}
-
-.toast-close:hover {
-  color: var(--color-text);
-  background: var(--color-bg);
-}
-
-/* =========================================
-   Modal / Dialog
-   ========================================= */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: hsl(0 0% 0% / 0.5);
-  backdrop-filter: blur(8px);
-  z-index: var(--z-modal);
-  display: grid;
-  place-items: center;
-  padding: var(--space-6);
-  animation: fadeIn var(--duration-fast) var(--ease-out);
-}
-
-.modal {
-  background: var(--color-surface);
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-xl);
-  width: 100%;
-  max-width: 480px;
-  max-height: 90vh;
-  overflow-y: auto;
-  animation: scaleIn var(--duration-normal) var(--ease-spring);
-}
-
-.modal-header {
-  padding: var(--space-6) var(--space-6) 0;
-}
-
-.modal-header h2 {
-  font-size: var(--text-xl);
-  margin-bottom: var(--space-1);
-}
-
-.modal-body {
-  padding: var(--space-5) var(--space-6);
-}
-
-.modal-footer {
-  padding: 0 var(--space-6) var(--space-6);
-  display: flex;
-  gap: var(--space-3);
-  justify-content: flex-end;
-}
-
-/* =========================================
-   Topbar / Navigation
-   ========================================= */
-.topbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-5);
-  padding: var(--space-4) clamp(var(--space-4), 4vw, var(--space-8));
-  background: var(--color-surface);
-  border-bottom: 1px solid var(--color-border);
-  position: sticky;
-  top: 0;
-  z-index: var(--z-sticky);
-  backdrop-filter: blur(12px);
-  background: var(--color-surface-overlay);
-}
-
-.brand {
-  font-family: var(--font-heading);
-  font-size: 22px;
-  letter-spacing: -0.06em;
-  font-weight: var(--weight-extrabold);
-  text-decoration: none;
-  color: var(--color-text);
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.brand span {
-  color: var(--color-primary-500);
-}
-
-.topbar .actions {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-}
-
-.topbar .actions span {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--color-text-secondary);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.live-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-}
-
-.live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-success);
-  animation: pulse 2s infinite;
-}
-
-.live-dot.offline {
-  background: var(--color-warning);
-}
-
-.theme-toggle {
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: var(--space-2);
-  color: var(--color-text-muted);
-  border-radius: var(--radius-md);
-  font-size: var(--text-lg);
-  transition:
-    color var(--duration-fast),
-    background var(--duration-fast);
-  min-width: 36px;
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.theme-toggle:hover {
-  background: var(--color-bg);
-  color: var(--color-text);
-}
-
-/* =========================================
-   Page Layout
-   ========================================= */
-.page {
-  max-width: 1280px;
-  margin: auto;
-  padding: clamp(var(--space-8), 6vw, var(--space-16)) clamp(var(--space-4), 4vw, var(--space-8));
-  animation: fadeUp var(--duration-slow) var(--ease-out);
+  color: var(--color-primary-600);
 }
 
 .eyebrow {
-  font-family: var(--font-body);
-  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
   letter-spacing: 0.14em;
   font-weight: var(--weight-semibold);
   color: var(--color-primary-500);
@@ -2992,58 +3121,1582 @@ label {
   line-height: var(--leading-relaxed);
 }
 
-/* =========================================
-   Error Banner
-   ========================================= */
+/* ==========================================================================
+   Buttons
+   ========================================================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-family: var(--font-body);
+  font-weight: var(--weight-medium);
+  font-size: var(--text-sm);
+  line-height: 1;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  padding: 9px 14px;
+  cursor: pointer;
+  position: relative;
+  white-space: nowrap;
+  text-decoration: none;
+  user-select: none;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-instant) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.btn-primary {
+  background: var(--color-primary-500);
+  color: var(--color-text-inverse);
+  border-color: var(--color-primary-600);
+  box-shadow:
+    var(--shadow-xs),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-600);
+  color: var(--color-text-inverse);
+  box-shadow:
+    var(--shadow-sm),
+    0 0 0 3px var(--color-brand-glow);
+}
+
+.btn-secondary {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+  box-shadow: var(--shadow-xs);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-hover);
+}
+
+.btn-ghost {
+  background: transparent;
+  color: var(--color-text-secondary);
+  border-color: transparent;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+}
+
+.btn-danger {
+  background: var(--color-danger-500);
+  color: var(--color-text-inverse);
+  border-color: var(--color-danger-600);
+  box-shadow: var(--shadow-xs);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--color-danger-600);
+  color: var(--color-text-inverse);
+}
+
+.btn-sm {
+  padding: 7px 11px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
+  gap: 5px;
+}
+
+.btn-lg {
+  padding: 12px 20px;
+  font-size: var(--text-base);
+  border-radius: var(--radius-md);
+}
+
+.btn-icon {
+  padding: 6px;
+  min-width: 30px;
+  min-height: 30px;
+  border-radius: var(--radius-sm);
+}
+
+/* ==========================================================================
+   Form Inputs & Field Groups
+   ========================================================================== */
+input,
+textarea,
+select {
+  width: 100%;
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  transition:
+    border-color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out),
+    background-color var(--duration-fast) var(--ease-out);
+}
+
+input:hover:not(:disabled),
+textarea:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: var(--color-border-hover);
+}
+
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: var(--color-border-focus);
+  box-shadow: var(--shadow-focus);
+  outline: none;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+textarea {
+  min-height: 84px;
+  resize: vertical;
+  line-height: var(--leading-normal);
+}
+
+label,
+.field-group {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+}
+
+.input-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-shell input {
+  padding-left: 36px;
+}
+
+.input-shell.has-trailing input {
+  padding-right: 38px;
+}
+
+.input-leading-icon {
+  position: absolute;
+  left: 12px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+  flex-shrink: 0;
+}
+
+.input-trailing-btn {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-xs);
+  cursor: pointer;
+  transition:
+    color var(--duration-fast),
+    background-color var(--duration-fast);
+}
+
+.input-trailing-btn:hover {
+  color: var(--color-text);
+  background: var(--color-bg-subtle);
+}
+
+.field-error {
+  font-size: var(--text-xs);
+  color: var(--color-danger-text);
+}
+
+/* ==========================================================================
+   Badges & Chips
+   ========================================================================== */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: var(--weight-medium);
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  white-space: nowrap;
+  line-height: 1.45;
+  border: 1px solid transparent;
+}
+
+.badge-low {
+  background: var(--color-priority-low-bg);
+  color: var(--color-priority-low);
+}
+
+.badge-medium {
+  background: var(--color-priority-medium-bg);
+  color: var(--color-priority-medium);
+}
+
+.badge-high {
+  background: var(--color-priority-high-bg);
+  color: var(--color-priority-high);
+}
+
+.badge-urgent {
+  background: var(--color-priority-urgent-bg);
+  color: var(--color-priority-urgent);
+}
+
+.badge-label,
+.badge-label {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  border-color: var(--color-border-strong);
+}
+
+.badge-role {
+  background: var(--color-label-bg);
+  color: var(--color-label-text);
+  border-color: var(--color-label-border);
+}
+
+.badge-comment {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+}
+
+.badge-overdue {
+  background: var(--color-due-overdue-bg);
+  color: var(--color-due-overdue);
+  border-color: var(--color-due-overdue-border);
+}
+
+.badge-due-soon {
+  background: var(--color-due-soon-bg);
+  color: var(--color-due-soon);
+  border-color: var(--color-due-soon-border);
+}
+
+.badge-upcoming {
+  background: var(--color-due-upcoming-bg);
+  color: var(--color-due-upcoming);
+  border-color: var(--color-due-upcoming-border);
+}
+
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  padding: 2px 10px;
+}
+
+.avatar-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-500);
+  color: var(--color-text-inverse);
+  font-family: var(--font-heading);
+  font-size: 0.6875rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.avatar-chip.avatar-sm {
+  width: 32px;
+  height: 32px;
+  font-size: 0.75rem;
+}
+
+/* ==========================================================================
+   Skeletons, Spinners & Full-Page Loaders
+   ========================================================================== */
+.skeleton {
+  background: linear-gradient(
+    90deg,
+    var(--color-border) 25%,
+    var(--color-surface-sunken) 50%,
+    var(--color-border) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s infinite ease-in-out;
+  border-radius: var(--radius-md);
+}
+
+.skeleton-text {
+  height: 14px;
+  width: 70%;
+  margin-bottom: var(--space-2);
+}
+
+.skeleton-title {
+  height: 24px;
+  width: 55%;
+  margin-bottom: var(--space-3);
+}
+
+.skeleton-card {
+  height: 156px;
+  border-radius: var(--radius-xl);
+}
+
+.spinner {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--color-border-strong);
+  border-top-color: var(--color-primary-500);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+.spinner-sm {
+  width: 14px;
+  height: 14px;
+  border-width: 2px;
+}
+
+.spinner-lg {
+  width: 28px;
+  height: 28px;
+  border-width: 2.5px;
+}
+
+.btn-primary .spinner {
+  border-color: rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+}
+
+.page-loader {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-6);
+  background:
+    radial-gradient(ellipse 70% 50% at 50% 0%, var(--color-brand-glow), transparent 65%),
+    var(--color-bg);
+}
+
+.page-loader-card {
+  width: min(420px, 100%);
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-10) var(--space-6);
+  text-align: center;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-2xl);
+  box-shadow: var(--shadow-lg);
+}
+
+.page-loader-emblem {
+  display: grid;
+  place-items: center;
+}
+
+.page-loader-card.is-error {
+  border-color: var(--color-danger-100);
+}
+
+.page-loader-status-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+}
+
+.page-loader-card h1 {
+  margin: 0;
+  font-size: var(--text-2xl);
+}
+
+.page-loader-card p {
+  margin: 0;
+  max-width: 34ch;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-relaxed);
+}
+
+.page-loader-bar {
+  width: min(210px, 70%);
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-border);
+}
+
+.page-loader-bar span {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-primary-500);
+  animation: pageLoaderSweep 1.2s var(--ease-out) infinite;
+}
+
+.page-loader-actions {
+  margin-top: var(--space-2);
+}
+
+.status-badge-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-xl);
+  background: var(--color-label-bg);
+  color: var(--color-primary-500);
+  border: 1px solid var(--color-label-border);
+}
+
+.status-badge-danger {
+  background: var(--color-danger-50);
+  color: var(--color-danger-500);
+  border-color: var(--color-danger-100);
+}
+
+/* ==========================================================================
+   Toast Notifications
+   ========================================================================== */
+.toast-container {
+  position: fixed;
+  bottom: var(--space-5);
+  right: var(--space-5);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-lg);
+  min-width: 280px;
+  max-width: 400px;
+  position: relative;
+  overflow: hidden;
+  animation: slideInRight var(--duration-normal) var(--ease-out);
+}
+
+.toast-icon {
+  flex-shrink: 0;
+  color: var(--color-primary-500);
+}
+
+.toast-success .toast-icon {
+  color: var(--color-success);
+}
+
+.toast-error .toast-icon {
+  color: var(--color-danger-500);
+}
+
+.toast-message {
+  flex: 1;
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  line-height: var(--leading-snug);
+}
+
+.toast-close {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toast-close:hover {
+  color: var(--color-text);
+  background: var(--color-bg-subtle);
+}
+
+.toast-progress {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--color-primary-500);
+  transform-origin: left;
+  animation: progressShrink 3.8s linear forwards;
+}
+
+.toast-error .toast-progress {
+  background: var(--color-danger-500);
+  animation-duration: 5.2s;
+}
+
+.toast-success .toast-progress {
+  background: var(--color-success);
+}
+
+/* ==========================================================================
+   Modals & Dialogs
+   ========================================================================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(8, 12, 11, 0.56);
+  backdrop-filter: blur(6px);
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  animation: fadeIn var(--duration-fast) var(--ease-out);
+}
+
+.modal {
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-xl);
+  width: 100%;
+  max-height: 90dvh;
+  overflow-y: auto;
+  animation: slideUpModal var(--duration-normal) var(--ease-out);
+}
+
+.modal-sm {
+  max-width: 420px;
+}
+
+.modal-md {
+  max-width: 520px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-5) var(--space-6) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.modal-header h2 {
+  font-size: var(--text-lg);
+}
+
+.modal-subtitle {
+  margin-top: 3px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.modal-body {
+  padding: var(--space-5) var(--space-6) var(--space-6);
+}
+
+.modal-footer {
+  margin-top: var(--space-5);
+  display: flex;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.confirm-dialog-body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.confirm-dialog-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  background: var(--color-danger-50);
+  color: var(--color-danger-500);
+  flex-shrink: 0;
+}
+
+.confirm-dialog-message {
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  line-height: var(--leading-normal);
+}
+
+.prompt-dialog-form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.field-label {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+}
+
+/* ==========================================================================
+   App Shell & Topbar Navigation
+   ========================================================================== */
+.app-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 0 clamp(var(--space-4), 3vw, var(--space-8));
+  background: var(--color-surface-overlay);
+  border-bottom: 1px solid var(--color-border);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  backdrop-filter: blur(12px);
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  text-decoration: none;
+  color: var(--color-text);
+  flex-shrink: 0;
+}
+
+.brand:hover {
+  color: var(--color-text);
+}
+
+.brand-name {
+  font-family: var(--font-heading);
+  font-size: 1.0625rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.03em;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--color-border-strong);
+  flex-shrink: 0;
+}
+
+.topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  transition:
+    background-color var(--duration-fast),
+    color var(--duration-fast);
+}
+
+.nav-pill:hover {
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+}
+
+.nav-pill.active {
+  background: var(--color-label-bg);
+  color: var(--color-label-text);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: var(--color-text-secondary);
+}
+
+.live-indicator.is-live {
+  border-color: var(--color-success-border);
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-success);
+  animation: pulseSoft 2.4s ease-in-out infinite;
+}
+
+.live-dot.offline {
+  background: var(--color-warning);
+  animation: none;
+}
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast),
+    border-color var(--duration-fast),
+    color var(--duration-fast);
+}
+
+.theme-toggle:hover {
+  background: var(--color-bg-subtle);
+  border-color: var(--color-border-hover);
+  color: var(--color-text);
+}
+
+.topbar-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px 3px 4px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  max-width: 180px;
+}
+
+.topbar-user-name {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-menu-toggle {
+  display: none;
+}
+
+.mobile-drawer {
+  display: none;
+}
+
+/* ==========================================================================
+   Organization Switcher
+   ========================================================================== */
+.org-switcher {
+  position: relative;
+}
+
+.org-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  max-width: 220px;
+  transition:
+    border-color var(--duration-fast),
+    background-color var(--duration-fast);
+}
+
+.org-trigger:hover,
+.org-trigger.open {
+  border-color: var(--color-border-hover);
+  background: var(--color-surface-hover);
+}
+
+.org-trigger-icon {
+  display: inline-flex;
+  color: var(--color-primary-500);
+  flex-shrink: 0;
+}
+
+.org-trigger-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-trigger-chevron {
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+  transition: transform var(--duration-instant) var(--ease-out);
+}
+
+.org-trigger.open .org-trigger-chevron {
+  transform: rotate(180deg);
+  color: var(--color-primary-500);
+}
+
+.org-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 280px;
+  width: min(280px, calc(100vw - 32px));
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl);
+  padding: 6px;
+  z-index: var(--z-dropdown);
+  animation: dropdownReveal var(--duration-instant) var(--ease-out) both;
+}
+
+.org-menu-label {
+  padding: 6px 10px 4px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.org-menu-empty {
+  padding: 8px 10px;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  line-height: var(--leading-normal);
+}
+
+.org-menu-list {
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.org-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.org-menu-item:hover {
+  background: var(--color-bg-subtle);
+}
+
+.org-menu-item.selected {
+  background: var(--color-label-bg);
+  color: var(--color-label-text);
+  font-weight: var(--weight-medium);
+}
+
+.org-menu-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.org-menu-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-menu-item-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.org-role-tag {
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.org-menu-divider {
+  height: 1px;
+  background: var(--color-border);
+  margin: 6px 4px;
+}
+
+.org-menu-action {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.org-menu-action:hover {
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+}
+
+.org-create-form {
+  padding: 6px;
+  display: grid;
+  gap: 8px;
+}
+
+.org-create-actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   Error & Status Banners
+   ========================================================================== */
 .error,
 .error-banner {
   background: var(--color-danger-50);
   color: var(--color-danger-text);
-  padding: var(--space-4);
+  padding: 10px 14px;
   border-radius: var(--radius-md);
   border: 1px solid var(--color-danger-100);
   line-height: var(--leading-snug);
   font-size: var(--text-sm);
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-3);
   animation: fadeDown var(--duration-normal) var(--ease-out);
 }
 
 .error-banner {
-  margin: var(--space-4) clamp(var(--space-4), 4vw, var(--space-8)) 0;
+  margin: var(--space-4) clamp(var(--space-4), 3vw, var(--space-8)) 0;
 }
 
-.error-banner .btn {
+.error-banner-content,
+.error-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.status-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.status-success {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+  border: 1px solid var(--color-success-border);
+}
+
+/* ==========================================================================
+   Auth Page + Interactive 3D Spatial Canvas
+   ========================================================================== */
+.auth-page {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 1.12fr 0.88fr;
+  background: var(--color-bg);
+}
+
+.auth-showcase {
+  background:
+    radial-gradient(ellipse 90% 65% at 15% 15%, rgba(16, 185, 129, 0.2), transparent 55%),
+    radial-gradient(ellipse 65% 60% at 85% 90%, rgba(15, 118, 110, 0.24), transparent 60%), #0a1512;
+  color: #edf2ef;
+  padding: clamp(28px, 4.5vw, 56px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+  border-right: 1px solid rgba(52, 211, 153, 0.14);
+}
+
+.auth-showcase::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(rgba(209, 250, 229, 0.08) 1px, transparent 1px);
+  background-size: 26px 26px;
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.65), transparent 88%);
+  pointer-events: none;
+}
+
+.auth-showcase-inner {
+  position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  display: grid;
+  gap: var(--space-6);
+}
+
+.auth-brand-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-brand-wordmark {
+  font-family: var(--font-heading);
+  font-size: 1.125rem;
+  font-weight: var(--weight-bold);
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+
+.auth-headline-block .eyebrow {
+  color: #5eead4;
+  margin-bottom: var(--space-2);
+}
+
+.auth-headline-block h1 {
+  color: #ffffff;
+  font-size: clamp(1.9rem, 3.6vw, 2.85rem);
+  line-height: 1.08;
+  margin-bottom: var(--space-3);
+}
+
+.auth-accent-line {
+  color: #34d399;
+}
+
+.auth-showcase-copy {
+  color: #a7beb5;
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed);
+  max-width: 46ch;
+}
+
+.auth-canvas-stage {
+  height: 290px;
+  border-radius: var(--radius-xl);
+  border: 1px solid rgba(94, 234, 212, 0.16);
+  background: linear-gradient(160deg, rgba(16, 42, 35, 0.68), rgba(8, 20, 17, 0.86));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 20px 50px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  position: relative;
+}
+
+.spatial-canvas-wrap {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.spatial-canvas-el {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Static architectural fallback for WebGL/reduced-motion */
+.spatial-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.spatial-fallback-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  width: 100%;
+  max-width: 440px;
+}
+
+.spatial-fallback-col {
+  background: rgba(16, 42, 35, 0.72);
+  border: 1px solid rgba(94, 234, 212, 0.18);
+  border-radius: 12px;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.spatial-fallback-col.col-elevated {
+  transform: translateY(-6px);
+  border-color: rgba(52, 211, 153, 0.38);
+}
+
+.spatial-fallback-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  color: #cbd5d1;
+}
+
+.spatial-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.dot-slate {
+  background: #94a3b8;
+}
+
+.dot-emerald {
+  background: #34d399;
+}
+
+.dot-teal {
+  background: #2dd4bf;
+}
+
+.spatial-fallback-card {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 9px;
+  display: grid;
+  gap: 6px;
+}
+
+.spatial-fallback-card.card-highlight {
+  background: rgba(15, 118, 110, 0.42);
+  border-color: rgba(94, 234, 212, 0.35);
+}
+
+.spatial-pill {
+  width: 24px;
+  height: 5px;
+  border-radius: 999px;
+}
+
+.pill-emerald {
+  background: #34d399;
+}
+
+.pill-amber {
+  background: #fbbf24;
+}
+
+.pill-coral {
+  background: #fb7185;
+}
+
+.spatial-line {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(237, 242, 239, 0.25);
+}
+
+.spatial-line.w-85 {
+  width: 85%;
+}
+
+.spatial-line.w-80 {
+  width: 80%;
+}
+
+.spatial-line.w-75 {
+  width: 75%;
+}
+
+.spatial-line.w-70 {
+  width: 70%;
+}
+
+.spatial-line.w-65 {
+  width: 65%;
+}
+
+.spatial-line.w-60 {
+  width: 60%;
+}
+
+.spatial-line.w-55 {
+  width: 55%;
+}
+
+.spatial-line.w-50 {
+  width: 50%;
+}
+
+.spatial-line.w-45 {
+  width: 45%;
+}
+
+.auth-capability-list {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+
+.auth-capability-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs);
+  color: #b4cac1;
+}
+
+.auth-capability-list svg {
+  color: #34d399;
+}
+
+.auth-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: clamp(24px, 4vw, 48px);
+  position: relative;
+  background: var(--color-surface);
+}
+
+.auth-panel-top {
+  position: absolute;
+  top: 20px;
+  left: clamp(20px, 4vw, 40px);
+  right: clamp(20px, 4vw, 40px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.auth-mobile-brand {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  font-weight: var(--weight-bold);
+  color: var(--color-text);
+}
+
+.auth-mode-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border-strong);
+}
+
+.auth-mode-switch a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  min-height: 30px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--color-text-muted);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.auth-mode-switch a:hover:not(.active) {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.auth-mode-switch a.active {
+  background: var(--color-label-bg);
+  color: var(--color-label-text);
+  border-color: var(--color-label-border);
+  box-shadow: var(--shadow-xs);
+}
+
+.auth-form {
+  width: min(410px, 100%);
+  margin: 56px auto 16px;
+  display: grid;
+  gap: var(--space-4);
+  animation: fadeIn var(--duration-fast) var(--ease-out);
+}
+
+.auth-form-header h2 {
+  font-size: var(--text-2xl);
+  margin-bottom: 6px;
+}
+
+.auth-form-header p {
+  font-size: var(--text-sm);
+}
+
+.password-rules {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+}
+
+.password-rules-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  line-height: var(--leading-snug);
+}
+
+.password-checklist {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+}
+
+.password-checklist li {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.password-checklist li.passed {
+  color: var(--color-success);
+  font-weight: var(--weight-medium);
+}
+
+.auth-submit {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.auth-footer-link {
+  text-align: center;
+  font-size: var(--text-sm);
+}
+
+/* ==========================================================================
+   Workspace Pages & Boards Dashboard
+   ========================================================================== */
+.page {
+  width: min(1280px, 100%);
+  margin: 0 auto;
+  padding: clamp(24px, 4vw, 44px) clamp(var(--space-4), 3vw, var(--space-8)) var(--space-16);
+}
+
+.workspace-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-6);
+  margin-bottom: var(--space-6);
+}
+
+.workspace-eyebrow-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.workspace-hero h1 {
+  margin-bottom: var(--space-2);
+}
+
+.workspace-hero-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
   flex-shrink: 0;
 }
 
-/* =========================================
-   Inline Form
-   ========================================= */
-.inline-form {
+.stat-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-xs);
+}
+
+.stat-pill-value {
+  font-family: var(--font-heading);
+  font-size: var(--text-xl);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-pill-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* Creation Studio */
+.create-studio {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-5);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: var(--space-6);
+}
+
+.create-studio-header {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
-  max-width: 560px;
-  margin: var(--space-6) 0;
+  margin-bottom: var(--space-4);
 }
 
-.inline-form input {
-  flex: 1;
-  width: auto;
-  min-width: 200px;
+.create-studio-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-heading);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
 }
 
-.inline-form p {
-  flex-basis: 100%;
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--color-danger-text);
+.create-studio-icon {
+  color: var(--color-primary-500);
 }
 
-.inline-form .btn-primary {
-  white-space: nowrap;
+.template-preview-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.template-col-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 5px;
+  border-radius: var(--radius-full);
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  font-size: 0.6875rem;
+  color: var(--color-text-secondary);
+}
+
+.template-col-step {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
 }
 
 .board-create {
@@ -3051,110 +4704,227 @@ label {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-3);
-  max-width: 700px;
-  margin: var(--space-6) 0;
+}
+
+.board-create .custom-select-trigger,
+.board-create .inline-form input,
+.board-create .inline-form .btn {
+  height: 40px;
 }
 
 .board-create .inline-form {
   flex: 1;
-  min-width: 280px;
+  min-width: 260px;
   margin: 0;
+  max-width: none;
 }
 
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-4) 0;
+}
+
+.inline-form input {
+  flex: 1;
+  width: auto;
+  min-width: 180px;
+}
+
+.inline-form p {
+  flex-basis: 100%;
+  font-size: var(--text-xs);
+  color: var(--color-danger-text);
+}
+
+/* Custom Select */
 .template-select {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 5px;
+  min-width: 205px;
 }
 
 .template-select-label {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
   color: var(--color-text-secondary);
 }
 
 .custom-select-container {
   position: relative;
   width: 100%;
-  min-width: 160px;
+}
+
+.custom-select-sm {
+  width: auto;
+  min-width: 148px;
 }
 
 .custom-select-trigger {
+  width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-md);
-  background-color: var(--color-surface);
+  background: var(--color-surface);
   color: var(--color-text);
   font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   cursor: pointer;
-  transition: border-color var(--duration-fast);
-  user-select: none;
+  white-space: nowrap;
+  transition:
+    border-color var(--duration-fast),
+    box-shadow var(--duration-fast),
+    background-color var(--duration-fast);
 }
 
-.custom-select-trigger:focus,
+.custom-select-sm .custom-select-trigger {
+  padding: 6px 11px;
+  font-size: var(--text-xs);
+  height: 36px;
+}
+
+.custom-select-trigger:hover:not(:disabled) {
+  border-color: var(--color-border-hover);
+  background: var(--color-surface-hover);
+}
+
 .custom-select-trigger.open {
-  outline: none;
   border-color: var(--color-primary-500);
+  box-shadow: var(--shadow-focus);
+}
+
+.custom-select-trigger-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.custom-select-leading-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-text-muted);
+  flex-shrink: 0;
+}
+
+.custom-select-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .custom-select-icon {
-  width: 16px;
-  height: 16px;
   color: var(--color-text-muted);
-  transition: transform var(--duration-fast);
+  transition: transform var(--duration-instant) var(--ease-out);
+  flex-shrink: 0;
 }
 
 .custom-select-trigger.open .custom-select-icon {
   transform: rotate(180deg);
+  color: var(--color-primary-500);
 }
 
 .custom-select-dropdown {
   position: absolute;
-  top: calc(100% + var(--space-1));
+  top: calc(100% + 6px);
   left: 0;
-  width: 100%;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  padding: var(--space-1);
-  margin: 0;
+  min-width: max(100%, 210px);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl);
+  padding: 6px;
   list-style: none;
-  z-index: 100;
+  z-index: var(--z-dropdown);
+  animation: dropdownReveal var(--duration-instant) var(--ease-out) both;
+}
+
+.custom-select-align-right {
+  left: auto;
+  right: 0;
+}
+
+.custom-select-sm .custom-select-dropdown {
+  min-width: max(100%, 190px);
 }
 
 .custom-select-option {
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--text-sm);
-  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
   border-radius: var(--radius-sm);
   cursor: pointer;
-  user-select: none;
   transition: background-color var(--duration-fast);
 }
 
 .custom-select-option:hover {
-  background-color: var(--color-primary-50);
-  color: var(--color-primary-800);
+  background: var(--color-bg-subtle);
 }
 
 .custom-select-option.selected {
-  background-color: var(--color-primary-100);
-  color: var(--color-primary-700);
+  background: var(--color-label-bg);
+  color: var(--color-label-text);
+}
+
+.custom-select-option-main {
+  display: grid;
+  gap: 2px;
+}
+
+.custom-select-option-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.custom-select-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.custom-select-dot.dot-low {
+  background: var(--color-priority-low);
+}
+
+.custom-select-dot.dot-medium {
+  background: var(--color-priority-medium);
+}
+
+.custom-select-dot.dot-high {
+  background: var(--color-priority-high);
+}
+
+.custom-select-dot.dot-urgent {
+  background: var(--color-priority-urgent);
+}
+
+.custom-select-option-label {
+  font-size: var(--text-sm);
   font-weight: var(--weight-medium);
 }
 
-[data-theme='dark'] .custom-select-option:hover {
-  background-color: hsl(162 30% 16%);
-  color: var(--color-primary-300);
+.custom-select-sm .custom-select-option-label,
+.custom-select-portaled .custom-select-option-label {
+  font-size: var(--text-xs);
 }
 
-[data-theme='dark'] .custom-select-option.selected {
-  background-color: hsl(162 40% 12%);
-  color: var(--color-primary-400);
+.custom-select-option-meta {
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
+}
+
+.custom-select-check {
+  color: var(--color-primary-500);
+  flex-shrink: 0;
 }
 
 .custom-select-container.disabled {
@@ -3162,50 +4932,298 @@ label {
   pointer-events: none;
 }
 
-/* =========================================
-   Board Grid (Dashboard)
-   ========================================= */
+/* Native <select> styling for test-bound controls (CardForm Priority, Move to) */
+.native-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.native-select-wrap select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-color: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.native-select-wrap select option {
+  background-color: var(--color-surface-raised);
+  color: var(--color-text);
+}
+
+.native-select-chevron {
+  position: absolute;
+  right: 10px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+  transition: color var(--duration-fast);
+}
+
+.native-select-wrap:hover .native-select-chevron {
+  color: var(--color-text);
+}
+
+.native-select-compact {
+  width: auto;
+  min-width: 120px;
+  max-width: 185px;
+}
+
+.native-select-compact select {
+  font-size: var(--text-xs);
+  padding: 5px 28px 5px 9px;
+  border-radius: var(--radius-xs);
+}
+
+.native-select-compact .native-select-chevron {
+  right: 8px;
+}
+
+/* Boards Filter & View Toolbar */
+.boards-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: min(340px, 100%);
+}
+
+.search-field-sm {
+  width: min(260px, 100%);
+}
+
+.search-field input {
+  padding-left: 34px;
+  padding-right: 32px;
+}
+
+.search-field input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.search-field-icon {
+  position: absolute;
+  left: 11px;
+  color: var(--color-text-muted);
+  pointer-events: none;
+}
+
+.search-field-clear {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  background: var(--color-bg-subtle);
+  color: var(--color-text-secondary);
+  border-radius: var(--radius-full);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    transform var(--duration-instant) var(--ease-out);
+}
+
+.search-field-clear:hover {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
+}
+
+.search-field-clear:active {
+  transform: scale(0.92);
+}
+
+.boards-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.boards-count-hint {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border-strong);
+}
+
+.view-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    border-color var(--duration-fast) var(--ease-out),
+    color var(--duration-fast) var(--ease-out),
+    box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.view-toggle-btn:hover:not(.active) {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.view-toggle-btn.active {
+  background: var(--color-label-bg);
+  color: var(--color-label-text);
+  border-color: var(--color-label-border);
+  box-shadow: var(--shadow-xs);
+}
+
+/* Board Grid & List */
 .board-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: var(--space-5);
-  margin-top: var(--space-10);
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: var(--space-4);
+}
+
+.board-list {
+  display: grid;
+  gap: var(--space-3);
 }
 
 .board-tile {
+  position: relative;
+  overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
   background: var(--color-surface);
-  padding: var(--space-6);
+  padding: calc(var(--space-5) + 2px) var(--space-5) var(--space-5);
   text-decoration: none;
   color: inherit;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+  justify-content: space-between;
+  gap: var(--space-3);
   box-shadow: var(--shadow-xs);
   transition:
     box-shadow var(--duration-normal) var(--ease-out),
     transform var(--duration-normal) var(--ease-out),
     border-color var(--duration-normal) var(--ease-out);
-  animation: fadeUp var(--duration-slow) var(--ease-out) both;
+}
+
+.board-tile-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.board-tile::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--color-primary-500), var(--color-accent-400));
+  opacity: 0.85;
+  transition: opacity var(--duration-fast);
 }
 
 .board-tile:hover {
   box-shadow: var(--shadow-md);
-  transform: translateY(-4px);
+  transform: translateY(-3px);
   border-color: var(--color-primary-400);
+  color: inherit;
 }
 
-.board-tile small {
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  letter-spacing: 0.12em;
+.board-tile:hover::before {
+  opacity: 1;
+}
+
+.board-list .board-tile {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-5);
+  padding: var(--space-4) var(--space-5);
+}
+
+.board-list .board-tile::before {
+  right: auto;
+  bottom: 0;
+  width: 3px;
+  height: auto;
+}
+
+.board-list .board-tile-top {
+  justify-content: flex-start;
+  gap: var(--space-3);
+}
+
+.board-list .board-tile-cta {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+.board-list .board-tile p {
+  margin: 0;
+}
+
+.board-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.board-tile-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  letter-spacing: 0.08em;
+  color: var(--color-primary-500);
   font-weight: var(--weight-semibold);
+}
+
+.board-tile-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.6875rem;
+  color: var(--color-text-muted);
 }
 
 .board-tile h2 {
   font-size: var(--text-lg);
-  margin: var(--space-1) 0;
+  margin: 2px 0;
 }
 
 .board-tile p {
@@ -3215,68 +5233,307 @@ label {
   flex: 1;
 }
 
-.board-tile .board-tile-cta {
-  display: flex;
+.board-tile-cta {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
+  gap: 6px;
+  margin-top: var(--space-2);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  color: var(--color-primary-600);
+  color: var(--color-primary-500);
   transition: gap var(--duration-fast);
 }
 
 .board-tile:hover .board-tile-cta {
+  gap: 10px;
+}
+
+/* Pagination */
+.pagination {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  margin-top: var(--space-8);
+}
+
+.pagination-status {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+/* Empty States */
+.empty-state {
+  text-align: center;
+  padding: var(--space-12) var(--space-6);
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  display: grid;
+  justify-items: center;
   gap: var(--space-3);
 }
 
-/* Stagger board tiles */
-.board-tile:nth-child(1) {
-  animation-delay: 0ms;
+.empty-state-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-xl);
+  background: var(--color-bg-subtle);
+  color: var(--color-primary-500);
 }
 
-.board-tile:nth-child(2) {
-  animation-delay: 60ms;
+.empty-state h3 {
+  font-size: var(--text-lg);
 }
 
-.board-tile:nth-child(3) {
-  animation-delay: 120ms;
+.empty-state p {
+  max-width: 40ch;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 
-.board-tile:nth-child(4) {
-  animation-delay: 180ms;
+/* ==========================================================================
+   Organization Settings Page & Share Panel
+   ========================================================================== */
+.settings-hero-card {
+  margin-top: var(--space-3);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-6);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  box-shadow: var(--shadow-xs);
 }
 
-.board-tile:nth-child(5) {
-  animation-delay: 240ms;
+.settings-hero-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
 }
 
-.board-tile:nth-child(6) {
-  animation-delay: 300ms;
+.org-emblem {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  background: var(--color-label-bg);
+  color: var(--color-primary-500);
+  border: 1px solid var(--color-label-border);
+  flex-shrink: 0;
 }
 
-/* =========================================
-   Board Page
-   ========================================= */
+.settings-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 4px 0 8px;
+}
+
+.settings-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-card {
+  margin-top: var(--space-6);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-6);
+  box-shadow: var(--shadow-xs);
+}
+
+.settings-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+}
+
+.settings-card-title {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.settings-card-title svg {
+  margin-top: 3px;
+  color: var(--color-primary-500);
+}
+
+.settings-card-title p {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+}
+
+.share-error {
+  color: var(--color-danger-text);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-3);
+  padding: 10px 12px;
+  background: var(--color-danger-50);
+  border: 1px solid var(--color-danger-100);
+  border-radius: var(--radius-md);
+}
+
+.share-add-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  align-items: center;
+}
+
+.share-add-form .input-shell {
+  flex: 1 1 200px;
+}
+
+.share-add-form .share-email-input,
+.share-add-form .custom-select-trigger,
+.share-add-form .btn {
+  height: 36px;
+}
+
+.share-role-select {
+  width: auto;
+  min-width: 108px;
+  padding: 9px 10px;
+}
+
+.member-skeletons {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.share-member-list {
+  list-style: none;
+  display: grid;
+  gap: 2px;
+}
+
+.share-member-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.share-member-item:last-child {
+  border-bottom: none;
+}
+
+.share-member-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.share-member-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.share-member-name {
+  font-weight: var(--weight-medium);
+  font-size: var(--text-sm);
+}
+
+.share-member-email {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.share-member-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Board Workspace & Kanban Columns
+   ========================================================================== */
 .board-page {
-  padding: var(--space-6) clamp(var(--space-4), 4vw, var(--space-8));
-  animation: fadeUp var(--duration-slow) var(--ease-out);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-5) clamp(var(--space-4), 3vw, var(--space-8)) var(--space-6);
+  min-width: 0;
+}
+
+.board-header-shell {
+  display: grid;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.board-breadcrumb-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+.back-link:hover {
+  color: var(--color-primary-500);
+}
+
+.board-meta-strip {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .board-heading {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: var(--space-6);
-  margin-top: var(--space-6);
+  gap: var(--space-4);
+  flex-wrap: wrap;
 }
 
-.board-heading > div {
+.board-heading-copy {
   min-width: 0;
+  flex: 1;
 }
 
-.board-heading h1 {
-  font-size: var(--text-3xl);
+.board-heading-copy h1 {
+  font-size: var(--text-2xl);
+}
+
+.board-description {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+  max-width: 72ch;
 }
 
 .board-heading .actions {
@@ -3284,102 +5541,222 @@ label {
   gap: var(--space-2);
   flex-wrap: wrap;
   align-items: center;
-  flex-shrink: 0;
 }
 
-.back-link {
+.board-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.board-filter-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  flex: 1;
+}
+
+.board-filter-controls .search-field-sm input,
+.board-filter-controls .custom-select-trigger,
+.board-filter-controls .btn {
+  height: 36px;
+}
+
+.filter-reset-btn {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  background: var(--color-danger-50);
+  color: var(--color-danger-text);
+  border: 1px solid var(--color-due-overdue-border);
+  box-shadow: var(--shadow-xs);
+  gap: 6px;
+}
+
+.filter-reset-btn:hover:not(:disabled) {
+  background: var(--color-danger-100);
+  border-color: var(--color-danger-500);
+  color: var(--color-danger-text);
+  box-shadow: var(--shadow-sm);
+}
+
+.board-toolbar-status {
+  display: flex;
+  align-items: center;
+}
+
+.board-hint {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.saving-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
+  gap: 6px;
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  color: var(--color-text-muted);
-  text-decoration: none;
-  padding: var(--space-2) 0;
-  transition: color var(--duration-fast);
-}
-
-.back-link:hover {
   color: var(--color-primary-500);
 }
 
-/* =========================================
-   Kanban Board
-   ========================================= */
+.board-skeleton-lanes {
+  display: flex;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+  overflow-x: auto;
+}
+
+.board-skeleton-lane {
+  flex: 0 0 320px;
+  height: 360px;
+  border-radius: var(--radius-xl);
+}
+
+/* Kanban Lanes */
 .kanban {
   display: flex;
   align-items: flex-start;
-  gap: var(--space-5);
+  gap: var(--space-4);
   overflow-x: auto;
-  padding: var(--space-4) 0 var(--space-10);
-  scroll-behavior: smooth;
+  padding: 2px 2px var(--space-6);
+  flex: 1;
 }
 
 .column {
   flex: 0 0 var(--column-width);
   min-width: 0;
-  background: var(--color-bg);
+  background: var(--color-surface-sunken);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  padding: var(--space-4);
+  border-radius: var(--radius-xl);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
 }
 
 .column-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: var(--space-3);
+  gap: var(--space-2);
+  margin-bottom: 10px;
+  padding: 2px 2px 8px;
+  border-bottom: 1px solid var(--color-border);
 }
 
 .column-header h2 {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 8px;
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
-  color: var(--color-text);
-  margin: 0;
+  min-width: 0;
 }
 
-.column-header h2 span {
-  font-size: var(--text-xs);
+.column-accent-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-primary-500);
+  flex-shrink: 0;
+}
+
+.column-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.column-count {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
   font-weight: var(--weight-medium);
   color: var(--color-text-muted);
   background: var(--color-surface);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
-  padding: 1px var(--space-2);
-  min-width: 22px;
-  text-align: center;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
 }
 
 .column-header .actions {
   display: flex;
-  gap: var(--space-1);
+  gap: 2px;
+  flex-shrink: 0;
 }
 
 .card-list {
-  min-height: 60px;
-  padding-top: var(--space-2);
+  min-height: 54px;
   border-radius: var(--radius-md);
-  transition: background var(--duration-fast) var(--ease-out);
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    outline-color var(--duration-fast) var(--ease-out);
 }
 
 .drag-over {
   background: var(--drag-over-bg);
+  outline: 1.5px dashed var(--drag-over-border);
+  outline-offset: -2px;
+}
+
+.column-empty {
+  padding: 18px 12px;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  border: 1px dashed var(--color-border);
   border-radius: var(--radius-md);
+  margin-bottom: var(--space-2);
 }
 
 /* Task Card */
 .task-card {
+  position: relative;
+  overflow: hidden;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: var(--space-4);
-  margin-bottom: var(--space-3);
+  border-radius: var(--radius-lg);
+  padding: 12px 13px 12px 16px;
+  margin-bottom: 10px;
   box-shadow: var(--shadow-xs);
   transition:
     box-shadow var(--duration-fast) var(--ease-out),
-    border-color var(--duration-fast) var(--ease-out);
+    border-color var(--duration-fast) var(--ease-out),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.task-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  background: var(--color-priority-medium);
+}
+
+.task-card[data-priority='low']::before {
+  background: var(--color-priority-low);
+}
+
+.task-card[data-priority='medium']::before {
+  background: var(--color-priority-medium);
+}
+
+.task-card[data-priority='high']::before {
+  background: var(--color-priority-high);
+}
+
+.task-card[data-priority='urgent']::before {
+  background: var(--color-priority-urgent);
 }
 
 .task-card:hover {
@@ -3387,141 +5764,174 @@ label {
   border-color: var(--color-border-hover);
 }
 
-.task-card h3 {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-semibold);
-  margin: var(--space-2) 0;
-  line-height: var(--leading-snug);
+.task-card.is-dragging {
+  box-shadow: var(--shadow-lg);
+  border-color: var(--color-primary-500);
+}
+
+.task-card.is-editing {
+  border-color: var(--color-primary-500);
+  box-shadow: var(--shadow-md);
+}
+
+.task-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
 }
 
 .drag-handle {
-  font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  padding: 3px 7px;
   color: var(--color-text-muted);
-  background: var(--color-bg);
+  background: var(--color-bg-subtle);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   cursor: grab;
   touch-action: none;
   transition:
-    background var(--duration-fast),
-    color var(--duration-fast);
+    background-color var(--duration-fast),
+    color var(--duration-fast),
+    border-color var(--duration-fast);
 }
 
-.drag-handle:hover {
-  background: var(--color-primary-100);
-  color: var(--color-primary-600);
+.drag-handle:hover:not(:disabled) {
+  background: var(--color-label-bg);
+  color: var(--color-label-text);
+  border-color: var(--color-label-border);
+}
+
+.drag-handle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.task-card-quick-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.task-card-quick-actions .btn-sm {
+  padding: 4px 7px;
+  font-size: 0.6875rem;
+}
+
+.task-delete-btn:hover:not(:disabled) {
+  color: var(--color-danger-text);
+  background: var(--color-danger-50);
+}
+
+.task-card h3 {
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+  margin-bottom: 5px;
 }
 
 .description {
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--color-text-secondary);
   white-space: pre-wrap;
   line-height: var(--leading-normal);
+  margin-bottom: 8px;
 }
 
 .metadata {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-1);
-  margin: var(--space-3) 0;
-}
-
-.task-card .actions {
-  display: flex;
-  gap: var(--space-1);
-  margin-top: var(--space-2);
+  gap: 5px;
+  margin: 8px 0;
 }
 
 .move-select {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: var(--space-2);
-  font-size: var(--text-xs);
-  margin-top: var(--space-3);
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.6875rem;
   color: var(--color-text-muted);
 }
 
-.move-select select {
-  width: auto;
-  max-width: 180px;
-  font-size: var(--text-xs);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-sm);
-}
-
-.column .inline-form {
-  margin: var(--space-2) 0;
-}
-
-.column .inline-form input,
-.column .inline-form button {
+/* Card Form & Comments */
+.card-composer-heading {
   font-size: var(--text-sm);
+  margin-bottom: 4px;
 }
 
-.new-column {
-  background: transparent;
-  border-style: dashed;
-  border-color: var(--color-border);
-}
-
-.new-column:hover {
-  border-color: var(--color-primary-400);
-}
-
-/* Card Form */
 .card-form {
   display: grid;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.card-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+  gap: 8px;
+}
+
+.card-form-row input[type='date']::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.72;
+}
+
+.card-form-row input[type='date']::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
 }
 
 .card-form .actions {
   display: flex;
-  gap: var(--space-2);
-  justify-content: flex-start;
+  gap: 8px;
+  margin-top: 4px;
 }
 
-/* Card Comments */
 .card-comments {
-  margin-top: var(--space-4);
-  padding-top: var(--space-3);
+  margin-top: 14px;
+  padding-top: 12px;
   border-top: 1px solid var(--color-border);
 }
 
 .card-comments-title {
-  font-size: var(--text-sm);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   color: var(--color-text-secondary);
-  margin: 0 0 var(--space-3);
+  margin-bottom: 8px;
 }
 
 .comment-list {
   list-style: none;
-  margin: 0 0 var(--space-3);
-  padding: 0;
   display: grid;
-  gap: var(--space-2);
-  max-height: 240px;
+  gap: 6px;
+  max-height: 200px;
   overflow-y: auto;
+  margin-bottom: 10px;
 }
 
 .comment-item {
   background: var(--color-bg);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  padding: var(--space-2) var(--space-3);
-  transition: background var(--duration-fast);
-}
-
-.comment-item:hover {
-  background: var(--color-primary-50);
+  padding: 8px 10px;
 }
 
 .comment-text {
-  margin: 0;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   color: var(--color-text);
-  line-height: 1.5;
+  line-height: var(--leading-normal);
   word-break: break-word;
 }
 
@@ -3529,246 +5939,276 @@ label {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: var(--space-1);
+  margin-top: 4px;
 }
 
 .comment-time {
-  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
   color: var(--color-text-muted);
 }
 
 .comment-delete {
-  opacity: 0;
-  transition: opacity var(--duration-fast);
-  padding: 0 var(--space-1);
-  font-size: var(--text-xs);
+  opacity: 0.6;
+  min-width: 24px;
+  min-height: 24px;
 }
 
-.comment-item:hover .comment-delete {
+.comment-item:hover .comment-delete,
+.comment-delete:focus-visible {
   opacity: 1;
+  color: var(--color-danger-text);
 }
 
 .comment-form {
   display: flex;
-  gap: var(--space-2);
+  gap: 6px;
   align-items: center;
 }
 
 .comment-input {
   flex: 1;
-  min-width: 0;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  background: var(--color-surface);
-  color: var(--color-text);
-  transition: border-color var(--duration-fast);
+  padding: 7px 10px;
+  font-size: var(--text-xs);
 }
 
-.comment-input:focus {
-  outline: none;
-  border-color: var(--color-border-focus);
-}
-
-/* Add card button */
+/* Add Card & New Column */
 .add-card-button {
   width: 100%;
-  margin-top: var(--space-3);
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: transparent;
-  border: 1.5px dashed var(--color-border);
-  color: var(--color-text-muted);
+  border: 1px dashed var(--color-border-strong);
+  color: var(--color-text-secondary);
   border-radius: var(--radius-md);
-  padding: var(--space-3);
-  font-size: var(--text-sm);
+  padding: 9px 12px;
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   cursor: pointer;
   transition:
     border-color var(--duration-fast),
     color var(--duration-fast),
-    background var(--duration-fast);
+    background-color var(--duration-fast);
 }
 
 .add-card-button:hover:not(:disabled) {
-  border-color: var(--color-primary-400);
-  color: var(--color-primary-600);
-  background: var(--color-primary-50);
-}
-
-.card-composer {
-  margin-top: var(--space-3);
-}
-
-/* =========================================
-   Auth Page
-   ========================================= */
-.auth-page {
-  min-height: 100dvh;
-  display: grid;
-  grid-template-columns: 1.1fr 1fr;
-}
-
-.auth-intro {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  padding: 8vw 6vw;
-  background: linear-gradient(135deg, var(--color-primary-700), var(--color-primary-500));
-  color: var(--color-text-inverse);
-  position: relative;
-  overflow: hidden;
-}
-
-.auth-intro::before {
-  content: '';
-  position: absolute;
-  top: -50%;
-  right: -30%;
-  width: 80%;
-  height: 200%;
-  background: radial-gradient(circle, hsl(0 0% 100% / 0.06) 0%, transparent 70%);
-  pointer-events: none;
-}
-
-.auth-intro .eyebrow {
-  color: hsl(0 0% 100% / 0.7);
-  margin-bottom: var(--space-3);
-}
-
-.auth-intro h1 {
-  font-size: var(--text-5xl);
-  color: white;
-  margin-bottom: var(--space-5);
-  position: relative;
-}
-
-.auth-intro > p:last-child {
-  color: hsl(0 0% 100% / 0.8);
-  line-height: var(--leading-relaxed);
-  max-width: 40ch;
-  font-size: var(--text-lg);
-}
-
-.auth-form {
-  align-self: center;
-  width: min(440px, 90%);
-  margin: var(--space-12) auto;
-  display: grid;
-  gap: var(--space-5);
-  padding: var(--space-5);
-}
-
-.auth-form h2 {
-  font-size: var(--text-2xl);
-  margin-bottom: var(--space-1);
-}
-
-.auth-form .btn-primary {
-  padding: var(--space-4);
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-  border-radius: var(--radius-lg);
-}
-
-.auth-form a,
-.auth-form small {
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-}
-
-.auth-form a:hover {
+  border-color: var(--color-primary-500);
   color: var(--color-primary-500);
+  background: var(--color-label-bg);
 }
 
-/* =========================================
-   Pagination
-   ========================================= */
-.pagination {
-  display: flex;
-  gap: var(--space-4);
-  align-items: center;
-  margin-top: var(--space-6);
+.new-column {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+}
+
+.new-column h2 {
   font-size: var(--text-sm);
-  color: var(--color-text-muted);
+  margin-bottom: 4px;
 }
 
-/* =========================================
-   Empty State
-   ========================================= */
-.empty-state {
-  text-align: center;
-  padding: var(--space-12) var(--space-6);
-  color: var(--color-text-muted);
+.new-column .inline-form {
+  margin: 6px 0 0;
+  flex-direction: column;
+  align-items: stretch;
 }
 
-.empty-state svg {
-  width: 80px;
-  height: 80px;
-  margin-bottom: var(--space-5);
-  opacity: 0.4;
+.new-column .inline-form input {
+  min-width: 0;
+  width: 100%;
 }
 
-.empty-state h3 {
-  color: var(--color-text);
-  margin-bottom: var(--space-2);
-}
-
-.empty-state p {
-  max-width: 36ch;
-  margin: 0 auto var(--space-5);
-  font-size: var(--text-sm);
-}
-
-/* =========================================
-   Touch & Responsive
-   ========================================= */
-@media (pointer: coarse) {
-  button,
-  select,
-  input {
-    min-height: 44px;
-  }
-}
-
-@media (max-width: 768px) {
+/* ==========================================================================
+   Responsive Breakpoints (Desktop -> Tablet -> Mobile 320px)
+   ========================================================================== */
+@media (max-width: 960px) {
   .auth-page {
     grid-template-columns: 1fr;
   }
 
-  .auth-intro {
-    padding: var(--space-8) clamp(var(--space-4), 6vw, var(--space-8));
+  .auth-panel {
+    order: -1;
+    padding: 20px var(--space-5) var(--space-8);
+    border-bottom: 1px solid var(--color-border);
   }
 
-  .auth-intro h1 {
-    font-size: var(--text-3xl);
+  .auth-panel-top {
+    position: static;
+    margin-bottom: var(--space-6);
   }
 
-  .topbar {
-    gap: var(--space-3);
+  .auth-mobile-brand {
+    display: inline-flex;
   }
 
-  .topbar,
-  .board-heading {
+  .auth-showcase {
+    padding: var(--space-8) var(--space-5);
+    border-right: none;
+    border-bottom: 1px solid rgba(52, 211, 153, 0.14);
+  }
+
+  .auth-canvas-stage {
+    height: 220px;
+  }
+
+  .auth-form {
+    margin-top: 0;
+  }
+
+  .workspace-hero {
     flex-direction: column;
     align-items: flex-start;
   }
+}
 
-  .page {
-    padding-top: var(--space-8);
+@media (max-width: 768px) {
+  .topbar-divider,
+  .topbar-desktop-org,
+  .topbar-nav,
+  .topbar-user,
+  .topbar-signout {
+    display: none;
+  }
+
+  .mobile-menu-toggle {
+    display: inline-flex;
+  }
+
+  .mobile-drawer {
+    display: grid;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    background: var(--color-surface-raised);
+    border-bottom: 1px solid var(--color-border-strong);
+    box-shadow: var(--shadow-md);
+    animation: fadeDown var(--duration-fast) var(--ease-out);
+  }
+
+  .mobile-drawer-section {
+    display: grid;
+    gap: 6px;
+  }
+
+  .mobile-drawer .org-trigger {
+    width: 100%;
+    max-width: none;
+    justify-content: space-between;
+  }
+
+  .mobile-drawer-label {
+    font-family: var(--font-mono);
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--color-text-muted);
+  }
+
+  .mobile-drawer-user {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .mobile-drawer-name {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+  }
+
+  .mobile-drawer-email {
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+  }
+
+  .mobile-drawer-links {
+    display: grid;
+    gap: 4px;
+  }
+
+  .mobile-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    color: var(--color-text-secondary);
+    text-decoration: none;
+  }
+
+  .mobile-nav-link.active {
+    background: var(--color-label-bg);
+    color: var(--color-label-text);
+  }
+
+  .mobile-drawer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--color-border);
   }
 
   .column {
-    flex-basis: 290px;
+    flex-basis: 300px;
   }
 
-  .board-grid {
-    grid-template-columns: 1fr;
+  .board-filter-controls {
+    width: 100%;
+  }
+
+  .board-filter-controls .custom-select {
+    flex: 1 1 140px;
+  }
+
+  .board-filter-controls .custom-select-trigger {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .filter-reset-btn {
+    flex: 1 1 100%;
+  }
+
+  .search-field-sm {
+    width: 100%;
+  }
+
+  .board-list .board-tile {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 
 @media (max-width: 480px) {
-  .topbar .actions span {
-    display: none;
+  .auth-panel-top {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .auth-mode-switch {
+    order: 3;
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    text-align: center;
+  }
+
+  .auth-canvas-stage {
+    height: 185px;
+  }
+
+  .password-checklist {
+    grid-template-columns: 1fr;
+  }
+
+  .card-form-row {
+    grid-template-columns: 1fr;
   }
 
   .board-heading .actions {
@@ -3776,7 +6216,11 @@ label {
   }
 
   .board-heading .actions .btn {
-    flex: 1;
+    flex: 0 0 auto;
+  }
+
+  .column {
+    flex-basis: min(286px, calc(100vw - 40px));
   }
 
   .toast-container {
@@ -3790,18 +6234,39 @@ label {
   }
 }
 
-@media (hover: none) {
-  .board-tile:hover,
-  .card:hover,
-  .task-card:hover {
-    transform: none;
-    box-shadow: var(--shadow-xs);
+@media (max-width: 350px) {
+  .live-text {
+    display: none;
+  }
+
+  .live-indicator {
+    padding: 6px 8px;
   }
 }
 
-/* =========================================
-   Scrollbar
-   ========================================= */
+@media (pointer: coarse) {
+  button,
+  select,
+  input {
+    min-height: 40px;
+  }
+
+  .btn-icon {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+@media (hover: none) {
+  .board-tile:hover,
+  .task-card:hover {
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   Scrollbars
+   ========================================================================== */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -3812,7 +6277,7 @@ label {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border);
+  background: var(--color-border-strong);
   border-radius: var(--radius-full);
 }
 
@@ -3820,10 +6285,9 @@ label {
   background: var(--color-border-hover);
 }
 
-/* Firefox */
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--color-border) transparent;
+  scrollbar-color: var(--color-border-strong) transparent;
 }
 ```
 
@@ -3937,6 +6401,7 @@ const initial = {
   pages: 1,
   total: 0,
   board: null,
+  boardRole: null,
   loadingList: true,
   loadingBoard: false,
   busy: false,
@@ -3988,9 +6453,9 @@ export function BoardProvider({ children }) {
       requests.current.board = controller;
       const seq = ++sequence.current.board;
       try {
-        const { board } = await boardsApi.board(id, { signal: controller.signal });
+        const { board, role } = await boardsApi.board(id, { signal: controller.signal });
         if (id === activeId.current && seq === sequence.current.board)
-          patch({ board, loadingBoard: false, error: '' });
+          patch({ board, boardRole: role || null, loadingBoard: false, error: '' });
       } catch (error) {
         if (error.name === 'AbortError') return;
         if (id === activeId.current && seq === sequence.current.board)
@@ -4008,7 +6473,7 @@ export function BoardProvider({ children }) {
       activeId.current = id;
       requests.current.board?.abort();
       ++sequence.current.board;
-      patch({ board: null, loadingBoard: Boolean(id), error: '' });
+      patch({ board: null, boardRole: null, loadingBoard: Boolean(id), error: '' });
       if (id) void loadBoard(id);
     },
     [loadBoard, patch],
@@ -4140,32 +6605,50 @@ Routes delegate HTTP concerns to controllers; services perform database operatio
 import { Router } from 'express';
 import { requireAuth } from '../../middleware/auth.middleware.js';
 import { boardController } from './boards.controller.js';
+
 export function boardRoutes(io) {
   const router = Router();
   const controller = boardController(io);
+
   router.use(requireAuth);
   router.get('/', controller.list);
   router.post('/', controller.create);
-  // Every nested operation loads a board scoped to the signed-in owner first.
-  router.use('/:boardId', controller.loadOwned);
+
+  // Every nested operation loads a board the user has access to (owner/editor/viewer).
+  router.use('/:boardId', controller.loadAccessible);
+
   router.get('/:boardId', controller.get);
   router.patch('/:boardId', controller.update);
   router.delete('/:boardId', controller.remove);
+
+  // --- Members ---
+  router.get('/:boardId/members', controller.listMembers);
+  router.post('/:boardId/members', controller.addMember);
+  router.patch('/:boardId/members/:memberId', controller.changeMember);
+  router.delete('/:boardId/members/:memberId', controller.removeMember);
+
+  // --- Columns ---
   router.get('/:boardId/columns', controller.columns);
   router.get('/:boardId/columns/:columnId', controller.column);
   router.post('/:boardId/columns', controller.createColumn);
   router.patch('/:boardId/columns/:columnId', controller.updateColumn);
   router.delete('/:boardId/columns/:columnId', controller.deleteColumn);
+
+  // --- Cards ---
   const cardsPath = '/:boardId/columns/:columnId/cards';
   router.get(cardsPath, controller.cards);
   router.get(`${cardsPath}/:cardId`, controller.card);
   router.post(cardsPath, controller.createCard);
   router.patch(`${cardsPath}/:cardId`, controller.updateCard);
   router.delete(`${cardsPath}/:cardId`, controller.deleteCard);
+
   router.post('/:boardId/cards/:cardId/move', controller.moveCard);
+
+  // --- Comments ---
   const commentsPath = `${cardsPath}/:cardId/comments`;
   router.post(commentsPath, controller.addComment);
   router.delete(`${commentsPath}/:commentId`, controller.deleteComment);
+
   return router;
 }
 ```
@@ -4186,37 +6669,77 @@ import {
   moveInput,
 } from './boards.validation.js';
 import { boardService, findColumn, findCard } from './boards.service.js';
+import {
+  listBoardMembers,
+  addBoardMember,
+  changeMemberRole,
+  removeBoardMember,
+} from './members.service.js';
+
 function loadedBoard(req) {
   if (!req.board) throw new AppError(404, 'Board not found');
   return req.board;
 }
+
+/** Require at least editor role for write operations */
+function requireEditor(req) {
+  if (req.boardRole === 'viewer') {
+    throw new AppError(403, 'Viewers cannot modify this board');
+  }
+}
+
+/** Require owner role */
+function requireOwner(req) {
+  if (req.boardRole !== 'owner') {
+    throw new AppError(403, 'Only the board owner can perform this action');
+  }
+}
+
 export function boardController(io) {
   const service = boardService(io);
   return {
     list: async (req, res) => {
-      res.json(await service.list(authenticatedUser(req)._id, boardListInput.parse(req.query)));
+      const user = authenticatedUser(req);
+      res.json(await service.list(user._id, boardListInput.parse(req.query), user.activeOrganization));
     },
     create: async (req, res) => {
+      const user = authenticatedUser(req);
       const input = boardInput.parse(req.body);
-      const board = await service.create(authenticatedUser(req)._id, input);
+      const board = await service.create(user._id, input, user.activeOrganization);
       res.status(201).json({ board });
     },
-    loadOwned: async (req, _res, next) => {
-      req.board = await service.findOwned(authenticatedUser(req)._id, req.params.boardId);
+
+    /**
+     * Load a board the user has access to (owner, editor, or viewer).
+     * Sets req.board and req.boardRole for downstream handlers.
+     */
+    loadAccessible: async (req, _res, next) => {
+      const { board, role } = await service.findAccessible(
+        authenticatedUser(req)._id,
+        req.params.boardId,
+      );
+      req.board = board;
+      req.boardRole = role;
       next();
     },
+
     get: (req, res) => {
-      res.json({ board: loadedBoard(req) });
+      const board = loadedBoard(req);
+      res.json({ board, role: req.boardRole });
     },
     update: async (req, res) => {
+      requireEditor(req);
       const { version, ...input } = withVersion(boardInput.partial()).parse(req.body);
       res.json({ board: await service.update(loadedBoard(req), input, version) });
     },
     remove: async (req, res) => {
+      requireOwner(req);
       const { version } = versionInput.parse(req.body);
-      await service.remove(loadedBoard(req), authenticatedUser(req)._id, version);
+      await service.remove(loadedBoard(req), version);
       res.status(204).end();
     },
+
+    // --- Columns ---
     columns: (req, res) => {
       res.json({ columns: loadedBoard(req).columns });
     },
@@ -4224,21 +6747,26 @@ export function boardController(io) {
       res.json({ column: findColumn(loadedBoard(req), req.params.columnId) });
     },
     createColumn: async (req, res) => {
+      requireEditor(req);
       const { version, ...input } = withVersion(columnInput).parse(req.body);
       res.status(201).json({ board: await service.createColumn(loadedBoard(req), input, version) });
     },
     updateColumn: async (req, res) => {
+      requireEditor(req);
       const { version, ...input } = withVersion(columnInput).parse(req.body);
       res.json({
         board: await service.updateColumn(loadedBoard(req), req.params.columnId, input, version),
       });
     },
     deleteColumn: async (req, res) => {
+      requireEditor(req);
       const { version } = versionInput.parse(req.body);
       res.json({
         board: await service.deleteColumn(loadedBoard(req), req.params.columnId, version),
       });
     },
+
+    // --- Cards ---
     cards: (req, res) => {
       res.json({ cards: findColumn(loadedBoard(req), req.params.columnId).cards });
     },
@@ -4248,12 +6776,14 @@ export function boardController(io) {
       });
     },
     createCard: async (req, res) => {
+      requireEditor(req);
       const { version, ...input } = withVersion(cardInput).parse(req.body);
       res.status(201).json({
         board: await service.createCard(loadedBoard(req), req.params.columnId, input, version),
       });
     },
     updateCard: async (req, res) => {
+      requireEditor(req);
       const { version, ...input } = withVersion(cardInput.partial()).parse(req.body);
       res.json({
         board: await service.updateCard(
@@ -4266,6 +6796,7 @@ export function boardController(io) {
       });
     },
     deleteCard: async (req, res) => {
+      requireEditor(req);
       const { version } = versionInput.parse(req.body);
       res.json({
         board: await service.deleteCard(
@@ -4277,10 +6808,12 @@ export function boardController(io) {
       });
     },
     moveCard: async (req, res) => {
+      requireEditor(req);
       const input = moveInput.parse(req.body);
       res.json({ board: await service.moveCard(loadedBoard(req), req.params.cardId, input) });
     },
     addComment: async (req, res) => {
+      requireEditor(req);
       const { version, ...input } = withVersion(commentInput).parse(req.body);
       res.status(201).json({
         board: await service.addComment(
@@ -4293,6 +6826,7 @@ export function boardController(io) {
       });
     },
     deleteComment: async (req, res) => {
+      requireEditor(req);
       const { version } = versionInput.parse(req.body);
       res.json({
         board: await service.deleteComment(
@@ -4303,6 +6837,28 @@ export function boardController(io) {
           version,
         ),
       });
+    },
+
+    // --- Members ---
+    listMembers: async (req, res) => {
+      const members = await listBoardMembers(loadedBoard(req)._id);
+      res.json({ members });
+    },
+    addMember: async (req, res) => {
+      const { email, role } = req.body;
+      if (!email || !role) throw new AppError(400, 'Email and role are required');
+      const member = await addBoardMember(loadedBoard(req)._id, req.boardRole, email, role);
+      res.status(201).json({ member });
+    },
+    changeMember: async (req, res) => {
+      const { role } = req.body;
+      if (!role) throw new AppError(400, 'Role is required');
+      await changeMemberRole(loadedBoard(req)._id, req.boardRole, req.params.memberId, role);
+      res.json({ success: true });
+    },
+    removeMember: async (req, res) => {
+      await removeBoardMember(loadedBoard(req)._id, req.boardRole, req.params.memberId);
+      res.status(204).end();
     },
   };
 }
@@ -4315,6 +6871,12 @@ import { Board } from './boards.model.js';
 import { boardTemplates } from '@flowboard/shared/constants';
 import { objectId } from './boards.validation.js';
 import { AppError } from '../../errors/AppError.js';
+import {
+  createOwnerMembership,
+  getUserBoardIds,
+  getUserBoardRole,
+  removeAllMemberships,
+} from './members.service.js';
 export function findColumn(board, id) {
   const found = board.columns.id(objectId.parse(id));
   if (!found) throw new AppError(404, 'Column not found');
@@ -4335,20 +6897,40 @@ function checkVersion(board, version) {
     throw new AppError(409, 'This board changed. Reload it and retry your action.');
 }
 export function boardService(io) {
-  const notify = (board) => {
+  const notify = async (board) => {
+    // Notify the owner
     io.to(`user:${board.owner}`).emit('boards:changed', { boardId: board._id.toString() });
+    // Also notify all members (their user rooms)
+    const { listBoardMembers } = await import('./members.service.js');
+    try {
+      const members = await listBoardMembers(board._id);
+      for (const member of members) {
+        if (member.userId !== board.owner.toString()) {
+          io.to(`user:${member.userId}`).emit('boards:changed', { boardId: board._id.toString() });
+        }
+      }
+    } catch {
+      // Non-critical: members table might not be populated for legacy boards
+    }
   };
   const save = async (board) => {
     await board.save();
-    notify(board);
+    await notify(board);
     return board;
   };
   return {
-    async list(owner, { page, limit }) {
-      const total = await Board.countDocuments({ owner });
+    async list(userId, { page, limit }, organizationId) {
+      // Get all board IDs the user has membership on
+      const boardIds = await getUserBoardIds(userId);
+      const filter = { _id: { $in: boardIds } };
+      // If an active org is set, only show boards belonging to that org
+      if (organizationId) {
+        filter.organization = organizationId;
+      }
+      const total = await Board.countDocuments(filter);
       const pages = Math.max(1, Math.ceil(total / limit));
       const currentPage = Math.min(page, pages);
-      const boards = await Board.find({ owner })
+      const boards = await Board.find(filter)
         .select('-columns')
         .sort({ updatedAt: -1, _id: -1 })
         .skip((currentPage - 1) * limit)
@@ -4356,33 +6938,44 @@ export function boardService(io) {
         .lean();
       return { boards, page: currentPage, pages, total };
     },
-    async create(owner, input) {
+    async create(owner, input, organizationId) {
       const { template: templateId, ...fields } = input;
       const template = boardTemplates.find((t) => t.id === templateId) || boardTemplates[0];
       const board = await Board.create({
         ...fields,
         owner,
+        organization: organizationId || null,
         columns: template.columns.map((title) => ({ title })),
       });
-      notify(board);
+      // Automatically create an owner membership entry
+      await createOwnerMembership(board._id, owner);
+      await notify(board);
       return board;
     },
-    async findOwned(owner, id) {
-      const board = await Board.findOne({ _id: objectId.parse(id), owner });
+    /**
+     * Find a board the user has access to (any role).
+     * Returns { board, role } so the controller can enforce permission checks.
+     */
+    async findAccessible(userId, id) {
+      const boardId = objectId.parse(id);
+      const role = await getUserBoardRole(boardId, userId);
+      if (!role) throw new AppError(404, 'Board not found');
+      const board = await Board.findById(boardId);
       if (!board) throw new AppError(404, 'Board not found');
-      return board;
+      return { board, role };
     },
     async update(board, input, version) {
       checkVersion(board, version);
       Object.assign(board, input);
       return save(board);
     },
-    async remove(board, owner, version) {
+    async remove(board, version) {
       checkVersion(board, version);
-      const result = await Board.deleteOne({ _id: board._id, owner, __v: version });
+      const result = await Board.deleteOne({ _id: board._id, __v: version });
       if (!result.deletedCount)
         throw new AppError(409, 'This board changed. Reload it and retry your action.');
-      notify(board);
+      await removeAllMemberships(board._id);
+      await notify(board);
     },
     async createColumn(board, input, version) {
       checkVersion(board, version);
@@ -4461,9 +7054,12 @@ export {
 
 ```jsx
 import { useState } from 'react';
+import { Plus } from 'lucide-react';
 import { CardForm } from './CardForm';
+
 export function CardComposer({ columnTitle, busy, onSubmit }) {
   const [open, setOpen] = useState(false);
+
   if (!open)
     return (
       <button
@@ -4473,12 +7069,14 @@ export function CardComposer({ columnTitle, busy, onSubmit }) {
         aria-label={`Add card to ${columnTitle}`}
         onClick={() => setOpen(true)}
       >
-        + Add card
+        <Plus size={14} aria-hidden="true" />
+        Add card
       </button>
     );
+
   return (
-    <div className="task-card card-composer">
-      <h3>New card</h3>
+    <div className="task-card card-composer is-editing">
+      <h3 className="card-composer-heading">New card</h3>
       <CardForm
         busy={busy}
         submitLabel="Create card"
@@ -4494,8 +7092,10 @@ export function CardComposer({ columnTitle, busy, onSubmit }) {
 
 ```jsx
 import { useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { priorities } from '@shared/constants';
 import { errorMessage } from '@/utils/errors';
+
 export function CardForm({
   card = {},
   busy,
@@ -4514,12 +7114,15 @@ export function CardForm({
     dueDate: card.dueDate?.slice(0, 10) || '',
     labels: (card.labels || []).join(', '),
   });
+
   const field = (key) => ({
     disabled: locked,
     value: input[key],
     onChange: (event) => setInput((old) => ({ ...old, [key]: event.target.value })),
   });
+
   const [error, setError] = useState('');
+
   return (
     <form
       className="card-form"
@@ -4574,30 +7177,35 @@ export function CardForm({
       </label>
       <label>
         Description
-        <textarea maxLength={5000} {...field('description')} />
+        <textarea maxLength={5000} rows={3} {...field('description')} />
       </label>
-      <label>
-        Priority
-        <select
-          disabled={locked}
-          value={input.priority}
-          onChange={(event) => {
-            const priority = priorities.find((value) => value === event.target.value);
-            if (priority) setInput((old) => ({ ...old, priority }));
-          }}
-        >
-          {priorities.map((value) => (
-            <option key={value}>{value}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Due date
-        <input type="date" {...field('dueDate')} onInput={field('dueDate').onChange} />
-      </label>
+      <div className="card-form-row">
+        <label>
+          Priority
+          <div className="native-select-wrap">
+            <select
+              disabled={locked}
+              value={input.priority}
+              onChange={(event) => {
+                const priority = priorities.find((value) => value === event.target.value);
+                if (priority) setInput((old) => ({ ...old, priority }));
+              }}
+            >
+              {priorities.map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="native-select-chevron" aria-hidden="true" />
+          </div>
+        </label>
+        <label>
+          Due date
+          <input type="date" {...field('dueDate')} onInput={field('dueDate').onChange} />
+        </label>
+      </div>
       <label>
         Labels, separated by commas
-        <input maxLength={340} {...field('labels')} />
+        <input maxLength={340} placeholder="design, urgent, v2" {...field('labels')} />
       </label>
       {error && (
         <div className="error" role="alert">
@@ -4628,11 +7236,23 @@ export function CardForm({
 ```jsx
 import { useEffect, useState } from 'react';
 import { DragDropContext, Droppable, Draggable } from '@hello-pangea/dnd';
+import {
+  Calendar,
+  ChevronDown,
+  GripVertical,
+  MessageSquare,
+  Pencil,
+  Send,
+  Tag,
+  Trash2,
+} from 'lucide-react';
 import { boardsApi as api } from '../boards.api';
 import { useBoards } from '../hooks/BoardContext';
 import { CardComposer } from './CardComposer';
 import { CardForm } from './CardForm';
 import { TitleForm } from '@/components/common/TitleForm';
+import { ConfirmDialog, PromptDialog } from '@/components/common/Modal';
+import { useToast } from '@/components/common/ToastContext';
 import { dueDateStatus, formatDueDate } from '@/utils/dates';
 
 const priorityBadge = (priority) => {
@@ -4665,11 +7285,14 @@ function relativeTime(dateString) {
   return `${days}d ago`;
 }
 
-function CardComments({ board, columnId, cardId, comments, run, busy }) {
+function CardComments({ board, columnId, cardId, comments, run, busy, onRequestDelete }) {
   const [text, setText] = useState('');
   return (
     <div className="card-comments">
-      <h4 className="card-comments-title">💬 Comments ({comments.length})</h4>
+      <h4 className="card-comments-title">
+        <MessageSquare size={13} aria-hidden="true" />
+        Comments ({comments.length})
+      </h4>
       {comments.length > 0 && (
         <ul className="comment-list">
           {comments.map((comment) => (
@@ -4680,16 +7303,13 @@ function CardComments({ board, columnId, cardId, comments, run, busy }) {
                   {relativeTime(comment.createdAt)}
                 </time>
                 <button
-                  className="btn btn-ghost btn-sm comment-delete"
+                  type="button"
+                  className="btn btn-ghost btn-icon btn-sm comment-delete"
                   disabled={busy}
-                  onClick={() => {
-                    if (window.confirm('Delete this comment?'))
-                      void run(() =>
-                        api.deleteComment(board._id, columnId, cardId, comment._id, board.__v),
-                      );
-                  }}
+                  aria-label="Delete comment"
+                  onClick={() => onRequestDelete(columnId, cardId, comment._id)}
                 >
-                  🗑️
+                  <Trash2 size={12} aria-hidden="true" />
                 </button>
               </div>
             </li>
@@ -4709,6 +7329,7 @@ function CardComments({ board, columnId, cardId, comments, run, busy }) {
       >
         <input
           className="comment-input"
+          aria-label="Add a comment"
           placeholder="Add a comment…"
           maxLength={1000}
           value={text}
@@ -4716,6 +7337,7 @@ function CardComments({ board, columnId, cardId, comments, run, busy }) {
           onChange={(event) => setText(event.target.value)}
         />
         <button className="btn btn-primary btn-sm" disabled={busy || !text.trim()}>
+          <Send size={12} aria-hidden="true" />
           Post
         </button>
       </form>
@@ -4723,10 +7345,40 @@ function CardComments({ board, columnId, cardId, comments, run, busy }) {
   );
 }
 
-export function Kanban({ board: currentBoard }) {
+const DEFAULT_FILTER = { query: '', priority: 'all', due: 'all' };
+
+function matchesFilter(card, filter) {
+  const q = filter.query?.trim().toLowerCase();
+  if (q) {
+    const inTitle = card.title.toLowerCase().includes(q);
+    const inDesc = card.description?.toLowerCase().includes(q);
+    const inLabels = card.labels?.some((l) => l.toLowerCase().includes(q));
+    if (!inTitle && !inDesc && !inLabels) return false;
+  }
+  if (filter.priority && filter.priority !== 'all' && card.priority !== filter.priority) {
+    return false;
+  }
+  if (filter.due && filter.due !== 'all') {
+    if (dueDateStatus(card.dueDate) !== filter.due) return false;
+  }
+  return true;
+}
+
+export function Kanban({ board: currentBoard, readOnly = false, filter = DEFAULT_FILTER }) {
   const { run, busy } = useBoards();
+  const toast = useToast();
   const [editing, setEditing] = useState(null);
   const [dragBoard, setDragBoard] = useState(null);
+  const [renameColumn, setRenameColumn] = useState(null);
+  const [confirmDeleteCol, setConfirmDeleteCol] = useState(null);
+  const [confirmDeleteCard, setConfirmDeleteCard] = useState(null);
+  const [confirmDeleteComment, setConfirmDeleteComment] = useState(null);
+
+  const isFiltered =
+    Boolean(filter.query?.trim()) ||
+    (filter.priority && filter.priority !== 'all') ||
+    (filter.due && filter.due !== 'all');
+
   useEffect(() => {
     if (
       editing &&
@@ -4735,8 +7387,8 @@ export function Kanban({ board: currentBoard }) {
       setEditing(null);
     }
   }, [currentBoard, editing]);
+
   // Auto-sync the editing version when only comments changed — not card content.
-  // This prevents a false "board changed" stale warning after the user's own comment action.
   useEffect(() => {
     if (!editing || editing.version === currentBoard.__v) return;
     const card = currentBoard.columns.flatMap((col) => col.cards).find((c) => c._id === editing.id);
@@ -4752,223 +7404,354 @@ export function Kanban({ board: currentBoard }) {
       setEditing({ id: editing.id, card: prev, version: currentBoard.__v });
     }
   }, [currentBoard, editing]);
+
   // Keep the drag layout and expected version stable until drop/cancel.
   const board = dragBoard || currentBoard;
   const move = (cardId, sourceColumnId, targetColumnId, targetIndex) =>
     run(() =>
       api.moveCard(board._id, cardId, { sourceColumnId, targetColumnId, targetIndex }, board.__v),
     );
+
   return (
-    <DragDropContext
-      onBeforeCapture={() => setDragBoard(currentBoard)}
-      onDragEnd={({ draggableId, source, destination }) => {
-        setDragBoard(null);
-        if (
-          !destination ||
-          busy ||
-          (source.droppableId === destination.droppableId && source.index === destination.index)
-        )
-          return;
-        void move(draggableId, source.droppableId, destination.droppableId, destination.index);
-      }}
-    >
-      <div className="kanban" aria-label="Board columns">
-        {board.columns.map((column) => (
-          <section className="column" key={column._id}>
-            <header className="column-header">
-              <h2>
-                {column.title} <span>{column.cards.length}</span>
-              </h2>
-              <div className="actions">
-                <button
-                  className="btn btn-ghost btn-sm"
-                  disabled={busy}
-                  onClick={() => {
-                    const title = window.prompt('Column name', column.title);
-                    if (title?.trim())
-                      void run(() => api.updateColumn(board._id, column._id, { title }, board.__v));
-                  }}
-                >
-                  ✏️
-                </button>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  disabled={busy}
-                  onClick={() => {
-                    if (window.confirm(`Delete ${column.title} and all its cards?`))
-                      void run(() => api.deleteColumn(board._id, column._id, board.__v));
-                  }}
-                >
-                  🗑️
-                </button>
-              </div>
-            </header>
-            <Droppable droppableId={column._id}>
-              {(provided, snapshot) => (
-                <div
-                  ref={provided.innerRef}
-                  {...provided.droppableProps}
-                  className={`card-list ${snapshot.isDraggingOver ? 'drag-over' : ''}`}
-                >
-                  {column.cards.map((card, index) => (
-                    <Draggable
-                      key={card._id}
-                      draggableId={card._id}
-                      index={index}
-                      isDragDisabled={editing !== null}
-                      disableInteractiveElementBlocking
+    <>
+      <DragDropContext
+        onBeforeCapture={() => setDragBoard(currentBoard)}
+        onDragEnd={({ draggableId, source, destination }) => {
+          setDragBoard(null);
+          if (
+            !destination ||
+            busy ||
+            (source.droppableId === destination.droppableId && source.index === destination.index)
+          )
+            return;
+          void move(draggableId, source.droppableId, destination.droppableId, destination.index);
+        }}
+      >
+        <div className="kanban" aria-label="Board columns">
+          {board.columns.map((column) => {
+            const visibleCards = isFiltered
+              ? column.cards.filter((card) => matchesFilter(card, filter))
+              : column.cards;
+
+            return (
+              <section className="column" key={column._id}>
+                <header className="column-header">
+                  <h2>
+                    <span className="column-accent-dot" aria-hidden="true" />
+                    <span className="column-title-text">{column.title}</span>
+                    <span className="column-count">{column.cards.length}</span>
+                  </h2>
+                  <div className="actions">
+                    {!readOnly && (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon btn-sm"
+                          disabled={busy}
+                          aria-label={`Rename column ${column.title}`}
+                          title="Rename column"
+                          onClick={() => setRenameColumn(column)}
+                        >
+                          <Pencil size={13} aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-icon btn-sm"
+                          disabled={busy}
+                          aria-label={`Delete column ${column.title}`}
+                          title="Delete column"
+                          onClick={() => setConfirmDeleteCol(column)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </header>
+
+                <Droppable droppableId={column._id}>
+                  {(provided, snapshot) => (
+                    <div
+                      ref={provided.innerRef}
+                      {...provided.droppableProps}
+                      className={`card-list ${snapshot.isDraggingOver ? 'drag-over' : ''}`}
                     >
-                      {(drag) => (
-                        <article className="task-card" ref={drag.innerRef} {...drag.draggableProps}>
-                          {/* Keep handle attributes during save so the drag library can restore focus. */}
-                          <button
-                            className="drag-handle"
-                            disabled={busy}
-                            {...drag.dragHandleProps}
-                            aria-label={`Drag ${card.title}`}
-                          >
-                            ⠿ Drag
-                          </button>
-                          {editing?.id === card._id ? (
-                            <>
-                              <CardForm
-                                card={editing.card}
-                                stale={editing.version !== currentBoard.__v}
-                                busy={busy}
-                                onCancel={() => setEditing(null)}
-                                onSubmit={(input) =>
-                                  run(() =>
-                                    api.updateCard(
-                                      board._id,
-                                      column._id,
-                                      card._id,
-                                      input,
-                                      editing.version,
-                                    ),
-                                  )
-                                }
-                              />
-                              <CardComments
-                                board={currentBoard}
-                                columnId={column._id}
-                                cardId={card._id}
-                                comments={card.comments || []}
-                                run={run}
-                                busy={busy}
-                              />
-                            </>
-                          ) : (
-                            <>
-                              <h3>{card.title}</h3>
-                              {card.description && (
-                                <p className="description">{card.description}</p>
-                              )}
-                              <div className="metadata">
-                                <span className={priorityBadge(card.priority)}>
-                                  {card.priority}
-                                </span>
-                                {(() => {
-                                  const status = dueDateStatus(card.dueDate);
-                                  return status ? (
-                                    <time
-                                      className={dueDateBadge(status)}
-                                      dateTime={card.dueDate}
-                                      data-due-status={status}
-                                    >
-                                      📅 {formatDueDate(card.dueDate)}
-                                    </time>
-                                  ) : null;
-                                })()}
-                                {card.labels.map((label, i) => (
-                                  <span className="badge badge-label" key={`${label}-${i}`}>
-                                    {label}
-                                  </span>
-                                ))}
-                                {card.comments?.length > 0 && (
-                                  <span className="badge badge-label">
-                                    💬 {card.comments.length}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="actions">
-                                <button
-                                  className="btn btn-ghost btn-sm"
-                                  disabled={busy}
-                                  onClick={() =>
-                                    setEditing({ id: card._id, card, version: board.__v })
-                                  }
-                                >
-                                  ✏️ Edit
-                                </button>
-                                <button
-                                  className="btn btn-ghost btn-sm"
-                                  disabled={busy}
-                                  onClick={() => {
-                                    if (window.confirm(`Delete ${card.title}?`))
-                                      void run(() =>
-                                        api.deleteCard(board._id, column._id, card._id, board.__v),
-                                      );
-                                  }}
-                                >
-                                  🗑️ Delete
-                                </button>
-                              </div>
-                              <label className="move-select">
-                                Move to
-                                <select
-                                  aria-label={`Move ${card.title} to column`}
-                                  disabled={busy}
-                                  value={column._id}
-                                  onChange={(event) => {
-                                    const target = board.columns.find(
-                                      (value) => value._id === event.target.value,
-                                    );
-                                    if (target)
-                                      void move(
-                                        card._id,
-                                        column._id,
-                                        target._id,
-                                        target.cards.length,
-                                      );
-                                  }}
-                                >
-                                  {board.columns.map((value) => (
-                                    <option key={value._id} value={value._id}>
-                                      {value.title}
-                                    </option>
-                                  ))}
-                                </select>
-                              </label>
-                            </>
-                          )}
-                        </article>
+                      {visibleCards.length === 0 && !snapshot.isDraggingOver && (
+                        <div className="column-empty">
+                          {isFiltered ? 'No matching cards' : 'No cards yet'}
+                        </div>
                       )}
-                    </Draggable>
-                  ))}
-                  {provided.placeholder}
-                </div>
-              )}
-            </Droppable>
-            <CardComposer
-              columnTitle={column.title}
-              busy={busy}
-              onSubmit={(input) =>
-                run(() => api.createCard(board._id, column._id, input, board.__v))
-              }
-            />
-          </section>
-        ))}
-        <section className="column new-column">
-          <h2>New column</h2>
-          <TitleForm
-            label="Add column"
-            maxLength={80}
-            busy={busy}
-            onSubmit={(title) => run(() => api.createColumn(board._id, { title }, board.__v))}
-          />
-        </section>
-      </div>
-    </DragDropContext>
+
+                      {visibleCards.map((card, index) => {
+                        const isEditingCard = editing?.id === card._id;
+                        const dueStatus = dueDateStatus(card.dueDate);
+
+                        return (
+                          <Draggable
+                            key={card._id}
+                            draggableId={card._id}
+                            index={index}
+                            isDragDisabled={editing !== null || readOnly || isFiltered}
+                            disableInteractiveElementBlocking
+                          >
+                            {(drag, dragSnapshot) => (
+                              <article
+                                className={`task-card ${isEditingCard ? 'is-editing' : ''} ${dragSnapshot.isDragging ? 'is-dragging' : ''}`}
+                                data-priority={card.priority}
+                                ref={drag.innerRef}
+                                {...drag.draggableProps}
+                              >
+                                <div className="task-card-top">
+                                  {/* Keep handle attributes during save so the drag library can restore focus. */}
+                                  <button
+                                    type="button"
+                                    className="drag-handle"
+                                    disabled={busy || isFiltered}
+                                    {...drag.dragHandleProps}
+                                    aria-label={`Drag ${card.title}`}
+                                  >
+                                    <GripVertical size={13} aria-hidden="true" />
+                                    <span>Drag</span>
+                                  </button>
+
+                                  {!isEditingCard && !readOnly && (
+                                    <div className="task-card-quick-actions">
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          setEditing({ id: card._id, card, version: board.__v })
+                                        }
+                                      >
+                                        <Pencil size={12} aria-hidden="true" />
+                                        Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost btn-sm task-delete-btn"
+                                        disabled={busy}
+                                        onClick={() =>
+                                          setConfirmDeleteCard({
+                                            columnId: column._id,
+                                            cardId: card._id,
+                                            title: card.title,
+                                          })
+                                        }
+                                      >
+                                        <Trash2 size={12} aria-hidden="true" />
+                                        Delete
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {isEditingCard ? (
+                                  <>
+                                    <CardForm
+                                      card={editing.card}
+                                      stale={editing.version !== currentBoard.__v}
+                                      busy={busy}
+                                      onCancel={() => setEditing(null)}
+                                      onSubmit={(input) =>
+                                        run(() =>
+                                          api.updateCard(
+                                            board._id,
+                                            column._id,
+                                            card._id,
+                                            input,
+                                            editing.version,
+                                          ),
+                                        )
+                                      }
+                                    />
+                                    <CardComments
+                                      board={currentBoard}
+                                      columnId={column._id}
+                                      cardId={card._id}
+                                      comments={card.comments || []}
+                                      run={run}
+                                      busy={busy}
+                                      onRequestDelete={(colId, cId, commentId) =>
+                                        setConfirmDeleteComment({ colId, cardId: cId, commentId })
+                                      }
+                                    />
+                                  </>
+                                ) : (
+                                  <>
+                                    <h3>{card.title}</h3>
+                                    {card.description && (
+                                      <p className="description">{card.description}</p>
+                                    )}
+                                    <div className="metadata">
+                                      <span className={priorityBadge(card.priority)}>
+                                        {card.priority}
+                                      </span>
+                                      {dueStatus && (
+                                        <time
+                                          className={dueDateBadge(dueStatus)}
+                                          dateTime={card.dueDate}
+                                          data-due-status={dueStatus}
+                                        >
+                                          <Calendar size={11} aria-hidden="true" />
+                                          {formatDueDate(card.dueDate)}
+                                        </time>
+                                      )}
+                                      {card.labels.map((label, i) => (
+                                        <span className="badge badge-label" key={`${label}-${i}`}>
+                                          <Tag size={10} aria-hidden="true" />
+                                          {label}
+                                        </span>
+                                      ))}
+                                      {card.comments?.length > 0 && (
+                                        <span className="badge badge-comment">
+                                          <MessageSquare size={11} aria-hidden="true" />
+                                          {card.comments.length}
+                                        </span>
+                                      )}
+                                    </div>
+                                    {!readOnly && (
+                                      <label className="move-select">
+                                        <span>Move to</span>
+                                        <div className="native-select-wrap native-select-compact">
+                                          <select
+                                            aria-label={`Move ${card.title} to column`}
+                                            disabled={busy}
+                                            value={column._id}
+                                            onChange={(event) => {
+                                              const target = board.columns.find(
+                                                (value) => value._id === event.target.value,
+                                              );
+                                              if (target)
+                                                void move(
+                                                  card._id,
+                                                  column._id,
+                                                  target._id,
+                                                  target.cards.length,
+                                                );
+                                            }}
+                                          >
+                                            {board.columns.map((value) => (
+                                              <option key={value._id} value={value._id}>
+                                                {value.title}
+                                              </option>
+                                            ))}
+                                          </select>
+                                          <ChevronDown
+                                            size={13}
+                                            className="native-select-chevron"
+                                            aria-hidden="true"
+                                          />
+                                        </div>
+                                      </label>
+                                    )}
+                                  </>
+                                )}
+                              </article>
+                            )}
+                          </Draggable>
+                        );
+                      })}
+                      {provided.placeholder}
+                    </div>
+                  )}
+                </Droppable>
+                {!readOnly && (
+                  <CardComposer
+                    columnTitle={column.title}
+                    busy={busy}
+                    onSubmit={(input) =>
+                      run(() => api.createCard(board._id, column._id, input, board.__v))
+                    }
+                  />
+                )}
+              </section>
+            );
+          })}
+          {!readOnly && (
+            <section className="column new-column">
+              <h2>New column</h2>
+              <TitleForm
+                label="Add column"
+                maxLength={80}
+                busy={busy}
+                onSubmit={(title) => run(() => api.createColumn(board._id, { title }, board.__v))}
+              />
+            </section>
+          )}
+        </div>
+      </DragDropContext>
+
+      <PromptDialog
+        open={Boolean(renameColumn)}
+        title="Rename column"
+        label="Column name"
+        initialValue={renameColumn?.title || ''}
+        maxLength={80}
+        submitLabel="Save name"
+        busy={busy}
+        onSubmit={async (title) => {
+          const ok = await run(() =>
+            api.updateColumn(board._id, renameColumn._id, { title }, board.__v),
+          );
+          if (ok) toast.success('Column renamed');
+          return Boolean(ok);
+        }}
+        onClose={() => setRenameColumn(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteCol)}
+        title="Delete column"
+        message={
+          confirmDeleteCol
+            ? `Delete "${confirmDeleteCol.title}" and all ${confirmDeleteCol.cards.length} cards inside it?`
+            : ''
+        }
+        confirmLabel="Delete column"
+        busy={busy}
+        onConfirm={async () => {
+          const col = confirmDeleteCol;
+          setConfirmDeleteCol(null);
+          const ok = await run(() => api.deleteColumn(board._id, col._id, board.__v));
+          if (ok) toast.info(`Deleted column "${col.title}"`);
+        }}
+        onClose={() => setConfirmDeleteCol(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteCard)}
+        title="Delete card"
+        message={confirmDeleteCard ? `Delete "${confirmDeleteCard.title}" from this column?` : ''}
+        confirmLabel="Delete card"
+        busy={busy}
+        onConfirm={async () => {
+          const target = confirmDeleteCard;
+          setConfirmDeleteCard(null);
+          const ok = await run(() =>
+            api.deleteCard(board._id, target.columnId, target.cardId, board.__v),
+          );
+          if (ok) toast.info(`Deleted "${target.title}"`);
+        }}
+        onClose={() => setConfirmDeleteCard(null)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteComment)}
+        title="Delete comment"
+        message="Delete this comment permanently?"
+        confirmLabel="Delete comment"
+        busy={busy}
+        onConfirm={async () => {
+          const target = confirmDeleteComment;
+          setConfirmDeleteComment(null);
+          await run(() =>
+            api.deleteComment(board._id, target.colId, target.cardId, target.commentId, board.__v),
+          );
+        }}
+        onClose={() => setConfirmDeleteComment(null)}
+      />
+    </>
   );
 }
 ```
@@ -5112,10 +7895,13 @@ export { AuthProvider, useAuth } from './hooks/AuthContext';
 
 ```javascript
 import { request, write } from '@/services/http';
+
 const boardPath = (id) => `/boards/${id}`;
 const colPath = (id, col) => `${boardPath(id)}/columns/${col}`;
 const cardPath = (id, col, card) => `${colPath(id, col)}/cards/${card}`;
 const commentPath = (id, col, card, comment) => `${cardPath(id, col, card)}/comments/${comment}`;
+const memberPath = (id, memberId) => `${boardPath(id)}/members/${memberId}`;
+
 export const boardsApi = {
   boards: (page = 1, options) => request(`/boards?page=${page}`, options),
   board: (id, options) => request(boardPath(id), options),
@@ -5142,6 +7928,12 @@ export const boardsApi = {
     write(`${cardPath(id, col, card)}/comments`, 'POST', { ...input, version }),
   deleteComment: (id, col, card, comment, version) =>
     write(commentPath(id, col, card, comment), 'DELETE', { version }),
+
+  // --- Members ---
+  listMembers: (id) => request(`${boardPath(id)}/members`),
+  addMember: (id, email, role) => write(`${boardPath(id)}/members`, 'POST', { email, role }),
+  changeMemberRole: (id, memberId, role) => write(memberPath(id, memberId), 'PATCH', { role }),
+  removeMember: (id, memberId) => write(memberPath(id, memberId), 'DELETE', {}),
 };
 ```
 
@@ -5151,6 +7943,7 @@ export const boardsApi = {
 export { boardsApi } from './boards.api';
 export { BoardProvider, useBoards } from './hooks/BoardContext';
 export { Kanban } from './components/Kanban';
+export { ShareBoard } from './components/ShareBoard';
 ```
 
 ## 11. Environment variables
@@ -6325,7 +9118,7 @@ it('preserves an open card draft and blocks overwriting a newer live board versi
   fireEvent.submit(screen.getByLabelText('Card title').closest('form'));
   expect(update).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
-  await userEvent.click(screen.getByRole('button', { name: /^✏️ edit$/i }));
+  await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
   expect(screen.getByLabelText('Card title')).toHaveValue('Remote edit');
 });
 

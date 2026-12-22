@@ -260,7 +260,7 @@ it('preserves an open card draft and blocks overwriting a newer live board versi
   fireEvent.submit(screen.getByLabelText('Card title').closest('form'));
   expect(update).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
-  await userEvent.click(screen.getByRole('button', { name: /^✏️ edit$/i }));
+  await userEvent.click(screen.getByRole('button', { name: /^edit$/i }));
   expect(screen.getByLabelText('Card title')).toHaveValue('Remote edit');
 });
 

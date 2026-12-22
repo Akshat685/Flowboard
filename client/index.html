@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1b6b52" />
+    <meta name="theme-color" content="#0f766e" />
     <meta name="robots" content="index, follow" />
     <meta name="author" content="Flowboard" />
     <meta
@@ -34,22 +34,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      rel="preload"
-      as="style"
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;500;600&display=swap"
-    />
-    <link
       rel="stylesheet"
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;500;600&display=swap"
-      media="print"
-      onload="this.media='all'"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
     />
-    <noscript>
-      <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@700;800&family=Inter:wght@400;500;600&display=swap"
-      />
-    </noscript>
     <title>Flowboard — Organize your work</title>
     <script type="application/ld+json">
       {
@@ -79,16 +66,46 @@
           display: grid;
           place-items: center;
           margin: 0;
-          background: #10211c;
-          color: #e8f3ee;
+          background: #0a0e0d;
+          color: #edf2ef;
           font-family: system-ui, sans-serif;
         "
       >
-        <div style="text-align: center">
-          <p style="margin: 0 0 12px; letter-spacing: 0.16em; font-size: 13px; opacity: 0.7">
-            FLOWBOARD
-          </p>
-          <p style="margin: 0; font-size: 16px">Loading your workspace…</p>
+        <div style="text-align: center; display: grid; gap: 14px; justify-items: center">
+          <div
+            style="
+              width: 44px;
+              height: 44px;
+              border-radius: 12px;
+              background: linear-gradient(135deg, #0f766e, #10b981);
+              display: grid;
+              place-items: center;
+            "
+          >
+            <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect x="6" y="7" width="5" height="18" rx="1.5" fill="#ffffff" />
+              <rect
+                x="13.5"
+                y="7"
+                width="5"
+                height="12.5"
+                rx="1.5"
+                fill="#ffffff"
+                fill-opacity="0.88"
+              />
+              <rect
+                x="21"
+                y="7"
+                width="5"
+                height="7.5"
+                rx="1.5"
+                fill="#ffffff"
+                fill-opacity="0.7"
+              />
+            </svg>
+          </div>
+          <p style="margin: 0; letter-spacing: 0.18em; font-size: 11px; opacity: 0.65">FLOWBOARD</p>
+          <p style="margin: 0; font-size: 15px; opacity: 0.9">Loading your workspace…</p>
         </div>
       </div>
     </div>

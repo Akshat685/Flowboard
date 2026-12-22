@@ -6,6 +6,7 @@ const titles = {
   '/login': 'Sign in — Flowboard',
   '/register': 'Create account — Flowboard',
   '/boards': 'Your boards — Flowboard',
+  '/organizations/settings': 'Organization settings — Flowboard',
 };
 
 export function DocumentHead() {

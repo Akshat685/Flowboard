@@ -1,7 +1,10 @@
 import { useState } from 'react';
+import { Plus } from 'lucide-react';
 import { CardForm } from './CardForm';
+
 export function CardComposer({ columnTitle, busy, onSubmit }) {
   const [open, setOpen] = useState(false);
+
   if (!open)
     return (
       <button
@@ -11,12 +14,14 @@ export function CardComposer({ columnTitle, busy, onSubmit }) {
         aria-label={`Add card to ${columnTitle}`}
         onClick={() => setOpen(true)}
       >
-        + Add card
+        <Plus size={14} aria-hidden="true" />
+        Add card
       </button>
     );
+
   return (
-    <div className="task-card card-composer">
-      <h3>New card</h3>
+    <div className="task-card card-composer is-editing">
+      <h3 className="card-composer-heading">New card</h3>
       <CardForm
         busy={busy}
         submitLabel="Create card"

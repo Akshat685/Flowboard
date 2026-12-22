@@ -1,33 +1,22 @@
 import { Link } from 'react-router-dom';
+import { ArrowLeft, Compass } from 'lucide-react';
 
 export default function NotFoundPage() {
   return (
-    <main className="page">
-      <div className="empty-state" style={{ paddingTop: 'clamp(48px, 12vw, 120px)' }}>
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-          style={{ width: '100px', height: '100px' }}
-        >
-          <path d="M9 9h.01" />
-          <path d="M15 9h.01" />
-          <path d="M8 13a4 4 0 0 0 8 0" transform="rotate(180 12 13)" />
-          <circle cx="12" cy="12" r="10" />
-        </svg>
-        <h1 style={{ fontSize: 'var(--text-4xl)', marginBottom: 'var(--space-3)' }}>
-          <span className="gradient-text">404</span>
-        </h1>
-        <h3>Page not found</h3>
-        <p>Check the address or return to your boards.</p>
-        <Link to="/boards" className="btn btn-primary">
-          Go to boards
-        </Link>
+    <main id="main-content" tabIndex={-1} className="page-loader">
+      <div className="page-loader-card not-found-card">
+        <div className="status-badge-icon" aria-hidden="true">
+          <Compass size={26} />
+        </div>
+        <span className="eyebrow mono">ERROR 404</span>
+        <h1>Page not found</h1>
+        <p>The link may be outdated, or the board no longer exists at this address.</p>
+        <div className="page-loader-actions">
+          <Link to="/boards" className="btn btn-primary">
+            <ArrowLeft size={15} aria-hidden="true" />
+            Go to boards
+          </Link>
+        </div>
       </div>
     </main>
   );

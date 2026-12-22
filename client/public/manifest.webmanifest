@@ -4,8 +4,8 @@
   "description": "A Kanban board to organize your tasks, track progress, and keep your work moving.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#10211c",
-  "theme_color": "#1b6b52",
+  "background_color": "#0a0e0d",
+  "theme_color": "#0f766e",
   "icons": [
     {
       "src": "/favicon.svg",

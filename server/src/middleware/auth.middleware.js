@@ -58,3 +58,20 @@ export function authenticatedUser(req) {
   if (!req.user) throw new AppError(401, 'Please sign in again');
   return req.user;
 }
+
+/**
+ * Middleware factory that restricts access to users with one of the given roles.
+ * Must be placed after `requireAuth` in the middleware chain.
+ *
+ * @param  {...string} roles  Allowed roles (e.g. 'admin', 'user')
+ */
+export const requireRole =
+  (...roles) =>
+  (req, _res, next) => {
+    const user = authenticatedUser(req);
+    if (!roles.includes(user.role)) {
+      next(new AppError(403, 'You do not have permission to perform this action'));
+      return;
+    }
+    next();
+  };

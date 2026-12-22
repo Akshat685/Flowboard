@@ -16,7 +16,7 @@ npm run guide
 
 `check` runs Node syntax checks for server/shared/scripts and ESLint for JavaScript/JSX. There is intentionally no TypeScript type-check command. `test` runs shared, server and client workspaces. Server tests launch a disposable MongoDB process, set a random test JWT secret and override all database settings before app initialization. They never use private Atlas records. The first run may download MongoDB from the upstream distribution; CI pins 7.0.24.
 
-The source guide is generated from `docs/guide.template.md` and current files. Edit the template, then run `npm run guide`. CI checks that regeneration does not change committed README contents. Never hand-edit embedded README snippets.
+The README is generated from `docs/guide.template.md`. Edit the template, then run `npm run guide`. CI checks that regeneration does not change committed README contents. Make README edits in the template so they survive regeneration.
 
 ## Automated coverage
 

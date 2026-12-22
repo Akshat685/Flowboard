@@ -2,6 +2,12 @@ import { Board } from './boards.model.js';
 import { boardTemplates } from '@flowboard/shared/constants';
 import { objectId } from './boards.validation.js';
 import { AppError } from '../../errors/AppError.js';
+import {
+  createOwnerMembership,
+  getUserBoardIds,
+  getUserBoardRole,
+  removeAllMemberships,
+} from './members.service.js';
 export function findColumn(board, id) {
   const found = board.columns.id(objectId.parse(id));
   if (!found) throw new AppError(404, 'Column not found');
@@ -22,20 +28,40 @@ function checkVersion(board, version) {
     throw new AppError(409, 'This board changed. Reload it and retry your action.');
 }
 export function boardService(io) {
-  const notify = (board) => {
+  const notify = async (board) => {
+    // Notify the owner
     io.to(`user:${board.owner}`).emit('boards:changed', { boardId: board._id.toString() });
+    // Also notify all members (their user rooms)
+    const { listBoardMembers } = await import('./members.service.js');
+    try {
+      const members = await listBoardMembers(board._id);
+      for (const member of members) {
+        if (member.userId !== board.owner.toString()) {
+          io.to(`user:${member.userId}`).emit('boards:changed', { boardId: board._id.toString() });
+        }
+      }
+    } catch {
+      // Non-critical: members table might not be populated for legacy boards
+    }
   };
   const save = async (board) => {
     await board.save();
-    notify(board);
+    await notify(board);
     return board;
   };
   return {
-    async list(owner, { page, limit }) {
-      const total = await Board.countDocuments({ owner });
+    async list(userId, { page, limit }, organizationId) {
+      // Get all board IDs the user has membership on
+      const boardIds = await getUserBoardIds(userId);
+      const filter = { _id: { $in: boardIds } };
+      // If an active org is set, only show boards belonging to that org
+      if (organizationId) {
+        filter.organization = organizationId;
+      }
+      const total = await Board.countDocuments(filter);
       const pages = Math.max(1, Math.ceil(total / limit));
       const currentPage = Math.min(page, pages);
-      const boards = await Board.find({ owner })
+      const boards = await Board.find(filter)
         .select('-columns')
         .sort({ updatedAt: -1, _id: -1 })
         .skip((currentPage - 1) * limit)
@@ -43,33 +69,44 @@ export function boardService(io) {
         .lean();
       return { boards, page: currentPage, pages, total };
     },
-    async create(owner, input) {
+    async create(owner, input, organizationId) {
       const { template: templateId, ...fields } = input;
       const template = boardTemplates.find((t) => t.id === templateId) || boardTemplates[0];
       const board = await Board.create({
         ...fields,
         owner,
+        organization: organizationId || null,
         columns: template.columns.map((title) => ({ title })),
       });
-      notify(board);
+      // Automatically create an owner membership entry
+      await createOwnerMembership(board._id, owner);
+      await notify(board);
       return board;
     },
-    async findOwned(owner, id) {
-      const board = await Board.findOne({ _id: objectId.parse(id), owner });
+    /**
+     * Find a board the user has access to (any role).
+     * Returns { board, role } so the controller can enforce permission checks.
+     */
+    async findAccessible(userId, id) {
+      const boardId = objectId.parse(id);
+      const role = await getUserBoardRole(boardId, userId);
+      if (!role) throw new AppError(404, 'Board not found');
+      const board = await Board.findById(boardId);
       if (!board) throw new AppError(404, 'Board not found');
-      return board;
+      return { board, role };
     },
     async update(board, input, version) {
       checkVersion(board, version);
       Object.assign(board, input);
       return save(board);
     },
-    async remove(board, owner, version) {
+    async remove(board, version) {
       checkVersion(board, version);
-      const result = await Board.deleteOne({ _id: board._id, owner, __v: version });
+      const result = await Board.deleteOne({ _id: board._id, __v: version });
       if (!result.deletedCount)
         throw new AppError(409, 'This board changed. Reload it and retry your action.');
-      notify(board);
+      await removeAllMemberships(board._id);
+      await notify(board);
     },
     async createColumn(board, input, version) {
       checkVersion(board, version);

@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { priorities } from '@shared/constants';
 import { errorMessage } from '@/utils/errors';
+
 export function CardForm({
   card = {},
   busy,
@@ -19,12 +21,15 @@ export function CardForm({
     dueDate: card.dueDate?.slice(0, 10) || '',
     labels: (card.labels || []).join(', '),
   });
+
   const field = (key) => ({
     disabled: locked,
     value: input[key],
     onChange: (event) => setInput((old) => ({ ...old, [key]: event.target.value })),
   });
+
   const [error, setError] = useState('');
+
   return (
     <form
       className="card-form"
@@ -79,30 +84,35 @@ export function CardForm({
       </label>
       <label>
         Description
-        <textarea maxLength={5000} {...field('description')} />
+        <textarea maxLength={5000} rows={3} {...field('description')} />
       </label>
-      <label>
-        Priority
-        <select
-          disabled={locked}
-          value={input.priority}
-          onChange={(event) => {
-            const priority = priorities.find((value) => value === event.target.value);
-            if (priority) setInput((old) => ({ ...old, priority }));
-          }}
-        >
-          {priorities.map((value) => (
-            <option key={value}>{value}</option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Due date
-        <input type="date" {...field('dueDate')} onInput={field('dueDate').onChange} />
-      </label>
+      <div className="card-form-row">
+        <label>
+          Priority
+          <div className="native-select-wrap">
+            <select
+              disabled={locked}
+              value={input.priority}
+              onChange={(event) => {
+                const priority = priorities.find((value) => value === event.target.value);
+                if (priority) setInput((old) => ({ ...old, priority }));
+              }}
+            >
+              {priorities.map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+            <ChevronDown size={14} className="native-select-chevron" aria-hidden="true" />
+          </div>
+        </label>
+        <label>
+          Due date
+          <input type="date" {...field('dueDate')} onInput={field('dueDate').onChange} />
+        </label>
+      </div>
       <label>
         Labels, separated by commas
-        <input maxLength={340} {...field('labels')} />
+        <input maxLength={340} placeholder="design, urgent, v2" {...field('labels')} />
       </label>
       {error && (
         <div className="error" role="alert">

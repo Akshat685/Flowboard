@@ -1,8 +1,11 @@
 import { request, write } from '@/services/http';
+
 const boardPath = (id) => `/boards/${id}`;
 const colPath = (id, col) => `${boardPath(id)}/columns/${col}`;
 const cardPath = (id, col, card) => `${colPath(id, col)}/cards/${card}`;
 const commentPath = (id, col, card, comment) => `${cardPath(id, col, card)}/comments/${comment}`;
+const memberPath = (id, memberId) => `${boardPath(id)}/members/${memberId}`;
+
 export const boardsApi = {
   boards: (page = 1, options) => request(`/boards?page=${page}`, options),
   board: (id, options) => request(boardPath(id), options),
@@ -29,4 +32,10 @@ export const boardsApi = {
     write(`${cardPath(id, col, card)}/comments`, 'POST', { ...input, version }),
   deleteComment: (id, col, card, comment, version) =>
     write(commentPath(id, col, card, comment), 'DELETE', { version }),
+
+  // --- Members ---
+  listMembers: (id) => request(`${boardPath(id)}/members`),
+  addMember: (id, email, role) => write(`${boardPath(id)}/members`, 'POST', { email, role }),
+  changeMemberRole: (id, memberId, role) => write(memberPath(id, memberId), 'PATCH', { role }),
+  removeMember: (id, memberId) => write(memberPath(id, memberId), 'DELETE', {}),
 };

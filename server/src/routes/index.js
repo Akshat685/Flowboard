@@ -4,6 +4,7 @@ import { connectDatabase } from '../config/db.js';
 import { AppError } from '../errors/AppError.js';
 import { authRoutes } from '../modules/auth/auth.routes.js';
 import { boardRoutes } from '../modules/boards/boards.routes.js';
+import { orgRoutes } from '../modules/organizations/organizations.routes.js';
 import { logger } from '../utils/logger.js';
 
 const startTime = Date.now();
@@ -56,5 +57,6 @@ export function apiRoutes(io) {
 
   router.use('/auth', authRoutes(io));
   router.use('/boards', boardRoutes(io));
+  router.use('/organizations', orgRoutes());
   return router;
 }

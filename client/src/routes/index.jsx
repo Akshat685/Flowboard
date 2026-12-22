@@ -6,6 +6,7 @@ import { ProtectedRoute } from './ProtectedRoute';
 const AuthPage = lazy(() => import('@/pages/AuthPage'));
 const BoardsPage = lazy(() => import('@/pages/BoardsPage'));
 const BoardPage = lazy(() => import('@/pages/BoardPage'));
+const OrgSettingsPage = lazy(() => import('@/pages/OrgSettingsPage'));
 const NotFoundPage = lazy(() => import('@/pages/NotFoundPage'));
 
 function SuspenseFallback() {
@@ -21,6 +22,7 @@ export function AppRoutes() {
         <Route element={<ProtectedRoute />}>
           <Route path="/boards" element={<BoardsPage />} />
           <Route path="/boards/:boardId" element={<BoardPage />} />
+          <Route path="/organizations/settings" element={<OrgSettingsPage />} />
         </Route>
         <Route path="/" element={<Navigate to="/boards" replace />} />
         <Route path="*" element={<NotFoundPage />} />

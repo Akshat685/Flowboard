@@ -11,6 +11,7 @@ const initial = {
   pages: 1,
   total: 0,
   board: null,
+  boardRole: null,
   loadingList: true,
   loadingBoard: false,
   busy: false,
@@ -62,9 +63,9 @@ export function BoardProvider({ children }) {
       requests.current.board = controller;
       const seq = ++sequence.current.board;
       try {
-        const { board } = await boardsApi.board(id, { signal: controller.signal });
+        const { board, role } = await boardsApi.board(id, { signal: controller.signal });
         if (id === activeId.current && seq === sequence.current.board)
-          patch({ board, loadingBoard: false, error: '' });
+          patch({ board, boardRole: role || null, loadingBoard: false, error: '' });
       } catch (error) {
         if (error.name === 'AbortError') return;
         if (id === activeId.current && seq === sequence.current.board)
@@ -82,7 +83,7 @@ export function BoardProvider({ children }) {
       activeId.current = id;
       requests.current.board?.abort();
       ++sequence.current.board;
-      patch({ board: null, loadingBoard: Boolean(id), error: '' });
+      patch({ board: null, boardRole: null, loadingBoard: Boolean(id), error: '' });
       if (id) void loadBoard(id);
     },
     [loadBoard, patch],
