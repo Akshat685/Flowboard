@@ -235,10 +235,10 @@ export default function AuthPage({ mode }) {
                 onChange={register ? (e) => setPasswordDraft(e.target.value) : undefined}
                 {...(register
                   ? {
-                    pattern: '[A-Z](?=.*[0-9])(?=.*[^A-Za-z0-9]).{7,71}',
-                    title:
-                      'Start with a capital letter and include letters, a number, and 1 special character',
-                  }
+                      pattern: '[A-Z](?=.*[0-9])(?=.*[^A-Za-z0-9]).{7,71}',
+                      title:
+                        'Start with a capital letter and include letters, a number, and 1 special character',
+                    }
                   : {})}
               />
               <button

@@ -43,4 +43,3 @@ for (const board of boards) {
 console.log(`Migration complete: ${created} memberships created, ${skipped} already existed`);
 await mongoose.disconnect();
 process.exit(0);
-

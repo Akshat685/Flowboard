@@ -42,7 +42,9 @@ export function boardController(io) {
   return {
     list: async (req, res) => {
       const user = authenticatedUser(req);
-      res.json(await service.list(user._id, boardListInput.parse(req.query), user.activeOrganization));
+      res.json(
+        await service.list(user._id, boardListInput.parse(req.query), user.activeOrganization),
+      );
     },
     create: async (req, res) => {
       const user = authenticatedUser(req);

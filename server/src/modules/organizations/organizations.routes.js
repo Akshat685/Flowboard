@@ -24,4 +24,3 @@ export function orgRoutes() {
 
   return router;
 }
-

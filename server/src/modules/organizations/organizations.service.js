@@ -189,4 +189,3 @@ export async function deleteOrganization(orgId, callerRole) {
   await User.updateMany({ activeOrganization: orgId }, { $unset: { activeOrganization: '' } });
   await Organization.deleteOne({ _id: orgId });
 }
-

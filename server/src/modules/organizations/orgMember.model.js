@@ -29,4 +29,3 @@ orgMemberSchema.index({ organization: 1, user: 1 }, { unique: true });
 orgMemberSchema.index({ user: 1 });
 
 export const OrgMember = mongoose.model('OrgMember', orgMemberSchema);
-

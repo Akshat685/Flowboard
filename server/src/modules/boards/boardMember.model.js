@@ -29,4 +29,3 @@ boardMemberSchema.index({ board: 1, user: 1 }, { unique: true });
 boardMemberSchema.index({ user: 1, role: 1 });
 
 export const BoardMember = mongoose.model('BoardMember', boardMemberSchema);
-

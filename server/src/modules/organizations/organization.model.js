@@ -22,4 +22,3 @@ const organizationSchema = new mongoose.Schema(
 organizationSchema.index({ slug: 1 }, { unique: true });
 
 export const Organization = mongoose.model('Organization', organizationSchema);
-

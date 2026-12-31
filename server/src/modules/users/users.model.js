@@ -17,7 +17,11 @@ const userSchema = new mongoose.Schema(
     passwordHash: { type: String, required: true, select: false },
     tokenVersion: { type: Number, default: 0, min: 0, select: false },
     role: { type: String, enum: userRoles, default: 'user' },
-    activeOrganization: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', default: null },
+    activeOrganization: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Organization',
+      default: null,
+    },
   },
   {
     timestamps: true,

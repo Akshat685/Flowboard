@@ -101,7 +101,7 @@ export async function changeMemberRole(boardId, callerRole, memberId, newRole) {
   const membership = await BoardMember.findOne({ _id: memberId, board: boardId });
   if (!membership) throw new AppError(404, 'Member not found');
   if (membership.role === 'owner') {
-    throw new AppError(400, 'Cannot change the owner\'s role');
+    throw new AppError(400, "Cannot change the owner's role");
   }
 
   membership.role = newRole;
@@ -125,4 +125,3 @@ export async function removeBoardMember(boardId, callerRole, memberId) {
 
   await membership.deleteOne();
 }
-

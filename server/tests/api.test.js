@@ -15,6 +15,7 @@ process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/unused_test_placeholder';
 const { createApplication } = await import('../src/app.js');
 const { User } = await import('../src/modules/users/users.model.js');
 const { Board } = await import('../src/modules/boards/boards.model.js');
+const { BoardMember } = await import('../src/modules/boards/boardMember.model.js');
 let mongo;
 let app;
 let server;
@@ -79,7 +80,13 @@ test('registration, duplicate email, login, safe session response and logout rev
   const agent = request.agent(app);
   const response = await register(agent, 'alice');
   assert.equal(response.status, 201);
-  assert.deepEqual(Object.keys(response.body.user).sort(), ['_id', 'email', 'name']);
+  assert.deepEqual(Object.keys(response.body.user).sort(), [
+    '_id',
+    'activeOrganization',
+    'email',
+    'name',
+    'role',
+  ]);
   assert.equal(response.headers['set-cookie'], undefined);
   assert.equal((await agent.get('/api/auth/me')).status, 401);
   assert.equal((await agent.get('/api/boards')).status, 401);
@@ -353,8 +360,11 @@ async function fixtureSession(name) {
 
 test('board pagination is bounded, ordered, owner-scoped, and clamps deleted/out-of-range pages', async () => {
   const { user, cookie } = await fixtureSession('pagination');
-  await Board.create(
+  const created = await Board.create(
     Array.from({ length: 25 }, (_, index) => ({ owner: user._id, title: `Page board ${index}` })),
+  );
+  await BoardMember.create(
+    created.map((board) => ({ board: board._id, user: user._id, role: 'owner' })),
   );
   const first = await request(app).get('/api/boards').set('Cookie', cookie);
   assert.equal(first.status, 200);

@@ -35,7 +35,12 @@ export const columnSchema = new mongoose.Schema(
 );
 const boardSchema = new mongoose.Schema(
   {
-    organization: { type: mongoose.Schema.Types.ObjectId, ref: 'Organization', default: null, index: true },
+    organization: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Organization',
+      default: null,
+      index: true,
+    },
     owner: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, immutable: true },
     title: { type: String, required: true, trim: true, maxlength: 120 },
     description: { type: String, default: '', maxlength: 2000 },
