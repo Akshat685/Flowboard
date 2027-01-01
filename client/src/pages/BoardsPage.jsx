@@ -68,6 +68,7 @@ export default function BoardsPage() {
   });
 
   const boardCount = total || boards.length;
+  const canCreate = activeOrg?.role !== 'viewer';
 
   return (
     <main id="main-content" tabIndex={-1} className="page boards-page">
@@ -102,48 +103,61 @@ export default function BoardsPage() {
         </div>
       </header>
 
-      <section className="create-studio" aria-label="Create a new board">
-        <div className="create-studio-header">
-          <div className="create-studio-title">
-            <Sparkles size={15} className="create-studio-icon" aria-hidden="true" />
-            <span>Start a new board</span>
+      {canCreate ? (
+        <section className="create-studio" aria-label="Create a new board">
+          <div className="create-studio-header">
+            <div className="create-studio-title">
+              <Sparkles size={15} className="create-studio-icon" aria-hidden="true" />
+              <span>Start a new board</span>
+            </div>
+            <div className="template-preview-pills" aria-label="Selected template columns">
+              {selectedTemplate.columns.map((col, idx) => (
+                <span key={col} className="template-col-pill">
+                  <span className="template-col-step">{idx + 1}</span>
+                  {col}
+                </span>
+              ))}
+            </div>
           </div>
-          <div className="template-preview-pills" aria-label="Selected template columns">
-            {selectedTemplate.columns.map((col, idx) => (
-              <span key={col} className="template-col-pill">
-                <span className="template-col-step">{idx + 1}</span>
-                {col}
-              </span>
-            ))}
-          </div>
-        </div>
 
-        <div className="board-create">
-          <div className="template-select">
-            <span className="template-select-label">Template</span>
-            <CustomSelect
-              disabled={busy}
-              value={template}
-              onChange={(val) => setTemplate(val)}
-              options={boardTemplates}
-              label="Board template"
+          <div className="board-create">
+            <div className="template-select">
+              <span className="template-select-label">Template</span>
+              <CustomSelect
+                disabled={busy}
+                value={template}
+                onChange={(val) => setTemplate(val)}
+                options={boardTemplates}
+                label="Board template"
+              />
+            </div>
+            <TitleForm
+              label="Create board"
+              placeholder="Name your board (e.g., Q4 Product Launch)"
+              busy={busy}
+              onSubmit={async (title) => {
+                const result = await run(() => api.createBoard({ title, template }));
+                if (result) {
+                  toast.success(`Created "${result.board.title}"`);
+                  navigate(`/boards/${result.board._id}`);
+                }
+                return result;
+              }}
             />
           </div>
-          <TitleForm
-            label="Create board"
-            placeholder="Name your board (e.g., Q4 Product Launch)"
-            busy={busy}
-            onSubmit={async (title) => {
-              const result = await run(() => api.createBoard({ title, template }));
-              if (result) {
-                toast.success(`Created "${result.board.title}"`);
-                navigate(`/boards/${result.board._id}`);
-              }
-              return result;
-            }}
-          />
-        </div>
-      </section>
+          {activeOrg && (
+            <p className="create-studio-note muted">
+              Everyone in {activeOrg.name} can open boards you create here. For a private board,
+              switch to Personal.
+            </p>
+          )}
+        </section>
+      ) : (
+        <p className="create-studio muted">
+          You are a viewer in {activeOrg.name}, so you cannot create boards here. Switch to Personal
+          in the workspace menu to create your own.
+        </p>
+      )}
 
       {(boards.length > 0 || query) && !loadingList && (
         <div className="boards-toolbar">
@@ -238,8 +252,9 @@ export default function BoardsPage() {
               </div>
               <h3>No boards yet</h3>
               <p>
-                Choose a workflow template above and enter a board name to spin up your first Kanban
-                workspace.
+                {activeOrg
+                  ? `${activeOrg.name} has no boards yet. Find your own boards under Personal in the workspace menu.`
+                  : 'Choose a workflow template above and enter a board name to spin up your first Kanban workspace.'}
               </p>
             </div>
           )}

@@ -18,9 +18,9 @@ import { CustomSelect } from '@/components/common/CustomSelect';
 import { useToast } from '@/components/common/ToastContext';
 
 const ORG_ROLE_OPTIONS = [
-  { id: 'admin', label: 'Admin', description: 'Can invite members & rename org' },
-  { id: 'member', label: 'Member', description: 'Can create & collaborate on boards' },
-  { id: 'viewer', label: 'Viewer', description: 'Read-only workspace access' },
+  { id: 'admin', label: 'Admin', description: 'Can invite people and manage every board' },
+  { id: 'member', label: 'Member', description: 'Can create boards and edit every board' },
+  { id: 'viewer', label: 'Viewer', description: 'Can read every board' },
 ];
 
 function initialsFor(name) {
@@ -32,7 +32,7 @@ function initialsFor(name) {
 }
 
 export default function OrgSettingsPage() {
-  const { activeOrg, loadOrgs, organizations, switchOrg } = useOrg();
+  const { activeOrg, loadOrgs, switchOrg } = useOrg();
   const toast = useToast();
   const navigate = useNavigate();
   const [members, setMembers] = useState([]);
@@ -133,9 +133,9 @@ export default function OrgSettingsPage() {
     setError('');
     try {
       await orgApi.remove(activeOrg._id);
-      const nextOrg = organizations.find((o) => o._id !== activeOrg._id);
       await loadOrgs();
-      if (nextOrg) await switchOrg(nextOrg._id);
+      // Its boards are personal now, so show the workspace where they can be found.
+      await switchOrg(null);
       toast.info(`Deleted ${activeOrg.name}`);
       setConfirmDeleteOrg(false);
       navigate('/boards');
@@ -360,7 +360,7 @@ export default function OrgSettingsPage() {
       <ConfirmDialog
         open={confirmDeleteOrg}
         title="Delete organization"
-        message={`Permanently delete ${activeOrg.name}? This action cannot be undone.`}
+        message={`Permanently delete ${activeOrg.name}? This action cannot be undone. Its boards stay with the people who created them or had them shared directly. Everyone else loses access.`}
         confirmLabel="Delete organization"
         busy={busy}
         error={error}

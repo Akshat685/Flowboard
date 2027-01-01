@@ -153,6 +153,12 @@ export function ShareBoard({ board, boardRole, busy: parentBusy }) {
           </form>
         )}
 
+        {board.organization && (
+          <p className="share-org-note muted">
+            Everyone in this board&rsquo;s organization can also open it, based on their role there.
+          </p>
+        )}
+
         {loading ? (
           <div className="member-skeletons" aria-busy="true">
             {[1, 2].map((n) => (

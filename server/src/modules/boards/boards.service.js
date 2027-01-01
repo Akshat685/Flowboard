@@ -5,10 +5,15 @@ import { AppError } from '../../errors/AppError.js';
 import {
   createOwnerMembership,
   ensureOwnerMembership,
+  getBoardUserIds,
   getUserBoardIds,
   getUserBoardRole,
   removeAllMemberships,
 } from './members.service.js';
+import { getOrgBoardRole, getOrgUserIds } from '../organizations/organizations.service.js';
+// Weakest to strongest
+const roleOrder = [null, 'viewer', 'editor', 'owner'];
+const strongerRole = (a, b) => (roleOrder.indexOf(a) >= roleOrder.indexOf(b) ? a : b);
 export function findColumn(board, id) {
   const found = board.columns.id(objectId.parse(id));
   if (!found) throw new AppError(404, 'Column not found');
@@ -29,23 +34,22 @@ function checkVersion(board, version) {
     throw new AppError(409, 'This board changed. Reload it and retry your action.');
 }
 export function boardService(io) {
-  const notify = async (board, { deleted = false } = {}) => {
-    // The version lets a tab ignore notices about changes it already has.
-    const notice = { boardId: board._id.toString(), ...(deleted ? {} : { version: board.__v }) };
-    // Notify the owner
-    io.to(`user:${board.owner}`).emit('boards:changed', notice);
-    // Also notify all members (their user rooms)
-    const { listBoardMembers } = await import('./members.service.js');
+  // Everyone who can open the board: its owner, direct members and organization members.
+  const roomsFor = async (board) => {
+    let userIds = [];
     try {
-      const members = await listBoardMembers(board._id);
-      for (const member of members) {
-        if (member.userId !== board.owner.toString()) {
-          io.to(`user:${member.userId}`).emit('boards:changed', notice);
-        }
-      }
+      userIds = (
+        await Promise.all([getBoardUserIds(board._id), getOrgUserIds(board.organization)])
+      ).flat();
     } catch {
-      // Non-critical: members table might not be populated for legacy boards
+      // Live notices are optional: the change is already saved, so never fail the request.
     }
+    return [...new Set([board.owner, ...userIds].map((id) => `user:${id}`))];
+  };
+  const notify = async (board) => {
+    // The version lets a tab ignore notices about changes it already has.
+    const notice = { boardId: board._id.toString(), version: board.__v };
+    io.to(await roomsFor(board)).emit('boards:changed', notice);
   };
   const save = async (board) => {
     await board.save();
@@ -54,13 +58,11 @@ export function boardService(io) {
   };
   return {
     async list(userId, { page, limit }, organizationId) {
-      // Boards the user is a member of, plus boards they own from before sharing existed
-      const boardIds = await getUserBoardIds(userId);
-      const filter = { $or: [{ _id: { $in: boardIds } }, { owner: userId }] };
-      // If an active org is set, only show boards belonging to that org
-      if (organizationId) {
-        filter.organization = organizationId;
-      }
+      // In an organization, its members see all of its boards (the caller checks membership).
+      // In the personal workspace: boards shared with the user directly, plus boards they own.
+      const filter = organizationId
+        ? { organization: organizationId }
+        : { $or: [{ _id: { $in: await getUserBoardIds(userId) } }, { owner: userId }] };
       const total = await Board.countDocuments(filter);
       const pages = Math.max(1, Math.ceil(total / limit));
       const currentPage = Math.min(page, pages);
@@ -87,21 +89,23 @@ export function boardService(io) {
       return board;
     },
     /**
-     * Find a board the user has access to (any role).
+     * Find a board the user has access to (any role), directly or through its organization.
+     * When both apply, the stronger role counts.
      * Returns { board, role } so the controller can enforce permission checks.
      */
     async findAccessible(userId, id) {
       const boardId = objectId.parse(id);
+      const board = await Board.findById(boardId);
+      if (!board) throw new AppError(404, 'Board not found');
       let role = await getUserBoardRole(boardId, userId);
-      if (!role) {
+      if (!role && board.owner.equals(userId)) {
         // Owners of boards created before sharing existed have no membership entry yet.
-        if (!(await Board.exists({ _id: boardId, owner: userId })))
-          throw new AppError(404, 'Board not found');
         await ensureOwnerMembership(boardId, userId);
         role = 'owner';
       }
-      const board = await Board.findById(boardId);
-      if (!board) throw new AppError(404, 'Board not found');
+      if (role !== 'owner')
+        role = strongerRole(role, await getOrgBoardRole(board.organization, userId));
+      if (!role) throw new AppError(404, 'Board not found');
       return { board, role };
     },
     async update(board, input, version) {
@@ -114,8 +118,10 @@ export function boardService(io) {
       const result = await Board.deleteOne({ _id: board._id, __v: version });
       if (!result.deletedCount)
         throw new AppError(409, 'This board changed. Reload it and retry your action.');
+      // Look up who to tell before their memberships are removed.
+      const rooms = await roomsFor(board);
       await removeAllMemberships(board._id);
-      await notify(board, { deleted: true });
+      io.to(rooms).emit('boards:changed', { boardId: board._id.toString() });
     },
     async createColumn(board, input, version) {
       checkVersion(board, version);

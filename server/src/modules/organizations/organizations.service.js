@@ -1,10 +1,13 @@
+import { randomBytes } from 'node:crypto';
 import { Organization } from './organization.model.js';
 import { OrgMember } from './orgMember.model.js';
 import { User } from '../users/users.model.js';
+import { Board } from '../boards/boards.model.js';
 import { AppError } from '../../errors/AppError.js';
 
 /**
  * Generate a URL-safe slug from an organization name.
+ * Names without Latin letters or digits (for example in Hindi) fall back to "org".
  * Appends a short random suffix to avoid collisions.
  */
 function slugify(name) {
@@ -13,8 +16,7 @@ function slugify(name) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 50);
-  const suffix = Math.random().toString(36).slice(2, 6);
-  return `${base}-${suffix}`;
+  return `${base || 'org'}-${randomBytes(4).toString('hex')}`;
 }
 
 /**
@@ -82,9 +84,46 @@ export async function updateOrganization(orgId, callerRole, input) {
 }
 
 /**
- * Switch the user's active organization.
+ * The user's active organization and role, or null for the personal workspace.
+ * The saved choice is checked against current memberships, so a removed member or a
+ * deleted organization never keeps anyone in that workspace.
+ */
+export async function getActiveMembership(user) {
+  if (!user.activeOrganization) return null;
+  return OrgMember.findOne({ organization: user.activeOrganization, user: user._id })
+    .select('organization role')
+    .lean();
+}
+
+/** What each organization role may do on the organization's boards. */
+const boardRoleFor = { owner: 'owner', admin: 'owner', member: 'editor', viewer: 'viewer' };
+
+/**
+ * The board role a user gets from belonging to the board's organization, or null.
+ */
+export async function getOrgBoardRole(orgId, userId) {
+  if (!orgId) return null;
+  const membership = await OrgMember.findOne({ organization: orgId, user: userId })
+    .select('role')
+    .lean();
+  return boardRoleFor[membership?.role] ?? null;
+}
+
+/**
+ * User IDs of everyone in an organization.
+ */
+export async function getOrgUserIds(orgId) {
+  return orgId ? OrgMember.distinct('user', { organization: orgId }) : [];
+}
+
+/**
+ * Switch the user's active organization. A null orgId means the personal workspace.
  */
 export async function switchOrganization(userId, orgId) {
+  if (orgId === null) {
+    await User.updateOne({ _id: userId }, { activeOrganization: null });
+    return { organizationId: null };
+  }
   const membership = await OrgMember.findOne({ organization: orgId, user: userId });
   if (!membership) throw new AppError(404, 'Organization not found');
 
@@ -174,18 +213,29 @@ export async function removeOrgMember(orgId, callerRole, memberId) {
   }
 
   await membership.deleteOne();
+  await User.updateOne(
+    { _id: membership.user, activeOrganization: orgId },
+    { activeOrganization: null },
+  );
 }
 
 /**
  * Delete an organization. Only the owner can do this.
+ * Its boards are kept as personal boards of their owners and of anyone they were shared
+ * with directly. Access that came only from the organization ends.
  */
 export async function deleteOrganization(orgId, callerRole) {
   if (callerRole !== 'owner') {
     throw new AppError(403, 'Only the org owner can delete the organization');
   }
 
-  await OrgMember.deleteMany({ organization: orgId });
-  // Clear activeOrganization for any user pointing to this org
-  await User.updateMany({ activeOrganization: orgId }, { $unset: { activeOrganization: '' } });
+  // Memberships go last, so the owner can retry if an earlier step fails.
+  await Board.updateMany(
+    { organization: orgId },
+    { organization: null },
+    { timestamps: false }, // keep the "last updated" order of the board list
+  );
+  await User.updateMany({ activeOrganization: orgId }, { activeOrganization: null });
   await Organization.deleteOne({ _id: orgId });
+  await OrgMember.deleteMany({ organization: orgId });
 }

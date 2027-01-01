@@ -1,5 +1,6 @@
 import { authenticatedUser } from '../../middleware/auth.middleware.js';
 import { AppError } from '../../errors/AppError.js';
+import { objectId } from '@flowboard/shared/schemas';
 import {
   createOrganization,
   listUserOrganizations,
@@ -57,8 +58,11 @@ export function orgController() {
 
     switch: async (req, res) => {
       const { orgId } = req.body;
-      if (!orgId) throw new AppError(400, 'orgId is required');
-      const result = await switchOrganization(authenticatedUser(req)._id, orgId);
+      if (orgId === undefined) throw new AppError(400, 'orgId is required');
+      const result = await switchOrganization(
+        authenticatedUser(req)._id,
+        objectId.nullable().parse(orgId),
+      );
       res.json(result);
     },
 

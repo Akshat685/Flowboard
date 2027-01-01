@@ -54,6 +54,9 @@ export function OrgSwitcher({ onNavigate }) {
     setOpen(false);
   };
 
+  // Personal comes first and is always there, so nobody gets stuck in an organization.
+  const workspaces = [{ _id: null, name: 'Personal', role: 'yours & shared' }, ...organizations];
+
   const handleSwitch = async (org) => {
     const result = await switchOrg(org._id);
     if (result.ok) toast.info(`Switched to ${org.name}`);
@@ -80,40 +83,40 @@ export function OrgSwitcher({ onNavigate }) {
       {open && (
         <div className="org-menu" role="menu" aria-label="Workspaces">
           <div className="org-menu-label">Workspaces</div>
-          {organizations.length === 0 ? (
+          <ul className="org-menu-list">
+            {workspaces.map((org) => {
+              const isSelected = (activeOrg?._id ?? null) === org._id;
+              const Icon = org._id ? Building2 : User;
+              return (
+                <li key={org._id ?? 'personal'}>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={isSelected}
+                    className={`org-menu-item ${isSelected ? 'selected' : ''}`}
+                    onClick={() => {
+                      setOpen(false);
+                      if (!isSelected) void handleSwitch(org);
+                      onNavigate?.();
+                    }}
+                  >
+                    <span className="org-menu-item-left">
+                      <Icon size={14} aria-hidden="true" />
+                      <span className="org-menu-item-name">{org.name}</span>
+                    </span>
+                    <span className="org-menu-item-right">
+                      <span className="org-role-tag">{org.role}</span>
+                      {isSelected && <Check size={14} aria-hidden="true" />}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {organizations.length === 0 && (
             <div className="org-menu-empty">
-              Using personal workspace. Create an organization to collaborate across boards.
+              Create an organization to group boards with your team.
             </div>
-          ) : (
-            <ul className="org-menu-list">
-              {organizations.map((org) => {
-                const isSelected = activeOrg?._id === org._id;
-                return (
-                  <li key={org._id}>
-                    <button
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={isSelected}
-                      className={`org-menu-item ${isSelected ? 'selected' : ''}`}
-                      onClick={() => {
-                        setOpen(false);
-                        if (!isSelected) void handleSwitch(org);
-                        onNavigate?.();
-                      }}
-                    >
-                      <span className="org-menu-item-left">
-                        <Building2 size={14} aria-hidden="true" />
-                        <span className="org-menu-item-name">{org.name}</span>
-                      </span>
-                      <span className="org-menu-item-right">
-                        <span className="org-role-tag">{org.role}</span>
-                        {isSelected && <Check size={14} aria-hidden="true" />}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
           )}
 
           <div className="org-menu-divider" />

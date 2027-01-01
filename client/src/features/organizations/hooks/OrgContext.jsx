@@ -17,8 +17,8 @@ export function OrgProvider({ user, onOrgSwitch, children }) {
       const { organizations: orgs } = await orgApi.list();
       if (mounted.current) {
         setOrganizations(orgs);
-        // Sync active org from user's saved preference
-        const active = orgs.find((o) => o._id === user?.activeOrganization) || orgs[0] || null;
+        // Show exactly what the server uses for new boards: no saved choice means personal.
+        const active = orgs.find((o) => o._id === user?.activeOrganization) || null;
         setActiveOrg(active);
         setLoading(false);
       }
@@ -38,13 +38,13 @@ export function OrgProvider({ user, onOrgSwitch, children }) {
     };
   }, [loadOrgs]);
 
+  // A null orgId switches to the personal workspace.
   const switchOrg = useCallback(
     async (orgId) => {
       setError('');
       try {
         await orgApi.switch(orgId);
-        const target = organizations.find((o) => o._id === orgId);
-        if (target) setActiveOrg(target);
+        setActiveOrg(organizations.find((o) => o._id === orgId) || null);
         // Notify parent so auth context can refresh user and boards can reload
         onOrgSwitch?.();
         return { ok: true };

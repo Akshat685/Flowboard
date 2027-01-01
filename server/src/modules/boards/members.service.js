@@ -50,6 +50,13 @@ export async function getUserBoardIds(userId) {
 }
 
 /**
+ * User IDs of everyone a board is shared with directly.
+ */
+export async function getBoardUserIds(boardId) {
+  return BoardMember.distinct('user', { board: boardId });
+}
+
+/**
  * List all members of a board, populated with user name and email.
  */
 export async function listBoardMembers(boardId) {

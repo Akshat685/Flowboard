@@ -2410,6 +2410,20 @@ label,
   border-radius: var(--radius-md);
 }
 
+.share-org-note,
+.create-studio-note {
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.share-org-note {
+  margin-bottom: var(--space-3);
+}
+
+.create-studio-note {
+  margin-top: var(--space-3);
+}
+
 .share-add-form {
   display: flex;
   flex-wrap: wrap;

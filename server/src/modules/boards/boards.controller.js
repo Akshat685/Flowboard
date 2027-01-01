@@ -17,6 +17,7 @@ import {
   changeMemberRole,
   removeBoardMember,
 } from './members.service.js';
+import { getActiveMembership } from '../organizations/organizations.service.js';
 
 function loadedBoard(req) {
   if (!req.board) throw new AppError(404, 'Board not found');
@@ -42,14 +43,17 @@ export function boardController(io) {
   return {
     list: async (req, res) => {
       const user = authenticatedUser(req);
-      res.json(
-        await service.list(user._id, boardListInput.parse(req.query), user.activeOrganization),
-      );
+      const query = boardListInput.parse(req.query);
+      const active = await getActiveMembership(user);
+      res.json(await service.list(user._id, query, active?.organization));
     },
     create: async (req, res) => {
       const user = authenticatedUser(req);
       const input = boardInput.parse(req.body);
-      const board = await service.create(user._id, input, user.activeOrganization);
+      const active = await getActiveMembership(user);
+      if (active?.role === 'viewer')
+        throw new AppError(403, 'Viewers cannot create boards in this organization');
+      const board = await service.create(user._id, input, active?.organization);
       res.status(201).json({ board });
     },
 

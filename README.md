@@ -2765,6 +2765,7 @@ export default function BoardsPage() {
   });
 
   const boardCount = total || boards.length;
+  const canCreate = activeOrg?.role !== 'viewer';
 
   return (
     <main id="main-content" tabIndex={-1} className="page boards-page">
@@ -2799,48 +2800,61 @@ export default function BoardsPage() {
         </div>
       </header>
 
-      <section className="create-studio" aria-label="Create a new board">
-        <div className="create-studio-header">
-          <div className="create-studio-title">
-            <Sparkles size={15} className="create-studio-icon" aria-hidden="true" />
-            <span>Start a new board</span>
+      {canCreate ? (
+        <section className="create-studio" aria-label="Create a new board">
+          <div className="create-studio-header">
+            <div className="create-studio-title">
+              <Sparkles size={15} className="create-studio-icon" aria-hidden="true" />
+              <span>Start a new board</span>
+            </div>
+            <div className="template-preview-pills" aria-label="Selected template columns">
+              {selectedTemplate.columns.map((col, idx) => (
+                <span key={col} className="template-col-pill">
+                  <span className="template-col-step">{idx + 1}</span>
+                  {col}
+                </span>
+              ))}
+            </div>
           </div>
-          <div className="template-preview-pills" aria-label="Selected template columns">
-            {selectedTemplate.columns.map((col, idx) => (
-              <span key={col} className="template-col-pill">
-                <span className="template-col-step">{idx + 1}</span>
-                {col}
-              </span>
-            ))}
-          </div>
-        </div>
 
-        <div className="board-create">
-          <div className="template-select">
-            <span className="template-select-label">Template</span>
-            <CustomSelect
-              disabled={busy}
-              value={template}
-              onChange={(val) => setTemplate(val)}
-              options={boardTemplates}
-              label="Board template"
+          <div className="board-create">
+            <div className="template-select">
+              <span className="template-select-label">Template</span>
+              <CustomSelect
+                disabled={busy}
+                value={template}
+                onChange={(val) => setTemplate(val)}
+                options={boardTemplates}
+                label="Board template"
+              />
+            </div>
+            <TitleForm
+              label="Create board"
+              placeholder="Name your board (e.g., Q4 Product Launch)"
+              busy={busy}
+              onSubmit={async (title) => {
+                const result = await run(() => api.createBoard({ title, template }));
+                if (result) {
+                  toast.success(`Created "${result.board.title}"`);
+                  navigate(`/boards/${result.board._id}`);
+                }
+                return result;
+              }}
             />
           </div>
-          <TitleForm
-            label="Create board"
-            placeholder="Name your board (e.g., Q4 Product Launch)"
-            busy={busy}
-            onSubmit={async (title) => {
-              const result = await run(() => api.createBoard({ title, template }));
-              if (result) {
-                toast.success(`Created "${result.board.title}"`);
-                navigate(`/boards/${result.board._id}`);
-              }
-              return result;
-            }}
-          />
-        </div>
-      </section>
+          {activeOrg && (
+            <p className="create-studio-note muted">
+              Everyone in {activeOrg.name} can open boards you create here. For a private board,
+              switch to Personal.
+            </p>
+          )}
+        </section>
+      ) : (
+        <p className="create-studio muted">
+          You are a viewer in {activeOrg.name}, so you cannot create boards here. Switch to Personal
+          in the workspace menu to create your own.
+        </p>
+      )}
 
       {(boards.length > 0 || query) && !loadingList && (
         <div className="boards-toolbar">
@@ -2935,8 +2949,9 @@ export default function BoardsPage() {
               </div>
               <h3>No boards yet</h3>
               <p>
-                Choose a workflow template above and enter a board name to spin up your first Kanban
-                workspace.
+                {activeOrg
+                  ? `${activeOrg.name} has no boards yet. Find your own boards under Personal in the workspace menu.`
+                  : 'Choose a workflow template above and enter a board name to spin up your first Kanban workspace.'}
               </p>
             </div>
           )}
@@ -5406,6 +5421,20 @@ label,
   border-radius: var(--radius-md);
 }
 
+.share-org-note,
+.create-studio-note {
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+}
+
+.share-org-note {
+  margin-bottom: var(--space-3);
+}
+
+.create-studio-note {
+  margin-top: var(--space-3);
+}
+
 .share-add-form {
   display: flex;
   flex-wrap: wrap;
@@ -6736,6 +6765,7 @@ import {
   changeMemberRole,
   removeBoardMember,
 } from './members.service.js';
+import { getActiveMembership } from '../organizations/organizations.service.js';
 
 function loadedBoard(req) {
   if (!req.board) throw new AppError(404, 'Board not found');
@@ -6761,14 +6791,17 @@ export function boardController(io) {
   return {
     list: async (req, res) => {
       const user = authenticatedUser(req);
-      res.json(
-        await service.list(user._id, boardListInput.parse(req.query), user.activeOrganization),
-      );
+      const query = boardListInput.parse(req.query);
+      const active = await getActiveMembership(user);
+      res.json(await service.list(user._id, query, active?.organization));
     },
     create: async (req, res) => {
       const user = authenticatedUser(req);
       const input = boardInput.parse(req.body);
-      const board = await service.create(user._id, input, user.activeOrganization);
+      const active = await getActiveMembership(user);
+      if (active?.role === 'viewer')
+        throw new AppError(403, 'Viewers cannot create boards in this organization');
+      const board = await service.create(user._id, input, active?.organization);
       res.status(201).json({ board });
     },
 
@@ -6937,10 +6970,15 @@ import { AppError } from '../../errors/AppError.js';
 import {
   createOwnerMembership,
   ensureOwnerMembership,
+  getBoardUserIds,
   getUserBoardIds,
   getUserBoardRole,
   removeAllMemberships,
 } from './members.service.js';
+import { getOrgBoardRole, getOrgUserIds } from '../organizations/organizations.service.js';
+// Weakest to strongest
+const roleOrder = [null, 'viewer', 'editor', 'owner'];
+const strongerRole = (a, b) => (roleOrder.indexOf(a) >= roleOrder.indexOf(b) ? a : b);
 export function findColumn(board, id) {
   const found = board.columns.id(objectId.parse(id));
   if (!found) throw new AppError(404, 'Column not found');
@@ -6961,23 +6999,22 @@ function checkVersion(board, version) {
     throw new AppError(409, 'This board changed. Reload it and retry your action.');
 }
 export function boardService(io) {
-  const notify = async (board, { deleted = false } = {}) => {
-    // The version lets a tab ignore notices about changes it already has.
-    const notice = { boardId: board._id.toString(), ...(deleted ? {} : { version: board.__v }) };
-    // Notify the owner
-    io.to(`user:${board.owner}`).emit('boards:changed', notice);
-    // Also notify all members (their user rooms)
-    const { listBoardMembers } = await import('./members.service.js');
+  // Everyone who can open the board: its owner, direct members and organization members.
+  const roomsFor = async (board) => {
+    let userIds = [];
     try {
-      const members = await listBoardMembers(board._id);
-      for (const member of members) {
-        if (member.userId !== board.owner.toString()) {
-          io.to(`user:${member.userId}`).emit('boards:changed', notice);
-        }
-      }
+      userIds = (
+        await Promise.all([getBoardUserIds(board._id), getOrgUserIds(board.organization)])
+      ).flat();
     } catch {
-      // Non-critical: members table might not be populated for legacy boards
+      // Live notices are optional: the change is already saved, so never fail the request.
     }
+    return [...new Set([board.owner, ...userIds].map((id) => `user:${id}`))];
+  };
+  const notify = async (board) => {
+    // The version lets a tab ignore notices about changes it already has.
+    const notice = { boardId: board._id.toString(), version: board.__v };
+    io.to(await roomsFor(board)).emit('boards:changed', notice);
   };
   const save = async (board) => {
     await board.save();
@@ -6986,13 +7023,11 @@ export function boardService(io) {
   };
   return {
     async list(userId, { page, limit }, organizationId) {
-      // Boards the user is a member of, plus boards they own from before sharing existed
-      const boardIds = await getUserBoardIds(userId);
-      const filter = { $or: [{ _id: { $in: boardIds } }, { owner: userId }] };
-      // If an active org is set, only show boards belonging to that org
-      if (organizationId) {
-        filter.organization = organizationId;
-      }
+      // In an organization, its members see all of its boards (the caller checks membership).
+      // In the personal workspace: boards shared with the user directly, plus boards they own.
+      const filter = organizationId
+        ? { organization: organizationId }
+        : { $or: [{ _id: { $in: await getUserBoardIds(userId) } }, { owner: userId }] };
       const total = await Board.countDocuments(filter);
       const pages = Math.max(1, Math.ceil(total / limit));
       const currentPage = Math.min(page, pages);
@@ -7019,21 +7054,23 @@ export function boardService(io) {
       return board;
     },
     /**
-     * Find a board the user has access to (any role).
+     * Find a board the user has access to (any role), directly or through its organization.
+     * When both apply, the stronger role counts.
      * Returns { board, role } so the controller can enforce permission checks.
      */
     async findAccessible(userId, id) {
       const boardId = objectId.parse(id);
+      const board = await Board.findById(boardId);
+      if (!board) throw new AppError(404, 'Board not found');
       let role = await getUserBoardRole(boardId, userId);
-      if (!role) {
+      if (!role && board.owner.equals(userId)) {
         // Owners of boards created before sharing existed have no membership entry yet.
-        if (!(await Board.exists({ _id: boardId, owner: userId })))
-          throw new AppError(404, 'Board not found');
         await ensureOwnerMembership(boardId, userId);
         role = 'owner';
       }
-      const board = await Board.findById(boardId);
-      if (!board) throw new AppError(404, 'Board not found');
+      if (role !== 'owner')
+        role = strongerRole(role, await getOrgBoardRole(board.organization, userId));
+      if (!role) throw new AppError(404, 'Board not found');
       return { board, role };
     },
     async update(board, input, version) {
@@ -7046,8 +7083,10 @@ export function boardService(io) {
       const result = await Board.deleteOne({ _id: board._id, __v: version });
       if (!result.deletedCount)
         throw new AppError(409, 'This board changed. Reload it and retry your action.');
+      // Look up who to tell before their memberships are removed.
+      const rooms = await roomsFor(board);
       await removeAllMemberships(board._id);
-      await notify(board, { deleted: true });
+      io.to(rooms).emit('boards:changed', { boardId: board._id.toString() });
     },
     async createColumn(board, input, version) {
       checkVersion(board, version);
