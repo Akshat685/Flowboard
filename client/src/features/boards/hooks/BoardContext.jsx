@@ -15,7 +15,10 @@ const initial = {
   loadingList: true,
   loadingBoard: false,
   busy: false,
+  // Kept apart so a successful reload never hides a failed save.
   error: '',
+  listError: '',
+  boardError: '',
   live: false,
 };
 export function BoardProvider({ children }) {
@@ -47,12 +50,12 @@ export function BoardProvider({ children }) {
         } = await boardsApi.boards(page, { signal: controller.signal });
         if (seq === sequence.current.list) {
           listPage.current = currentPage;
-          patch({ boards, page: currentPage, pages, total, loadingList: false, error: '' });
+          patch({ boards, page: currentPage, pages, total, loadingList: false, listError: '' });
         }
       } catch (error) {
         if (error.name === 'AbortError') return;
         if (seq === sequence.current.list)
-          patch({ error: errorMessage(error), loadingList: false });
+          patch({ listError: errorMessage(error), loadingList: false });
       }
     },
     [patch],
@@ -68,14 +71,14 @@ export function BoardProvider({ children }) {
         const { board, role } = await boardsApi.board(id, { signal: controller.signal });
         if (id === activeId.current && seq === sequence.current.board) {
           heldBoard.current = board;
-          patch({ board, boardRole: role || null, loadingBoard: false, error: '' });
+          patch({ board, boardRole: role || null, loadingBoard: false, boardError: '' });
         }
       } catch (error) {
         if (error.name === 'AbortError') return;
         if (id === activeId.current && seq === sequence.current.board) {
           if (errorStatus(error) === 404) heldBoard.current = null;
           patch({
-            error: errorMessage(error),
+            boardError: errorMessage(error),
             loadingBoard: false,
             ...(errorStatus(error) === 404 ? { board: null } : {}),
           });
@@ -90,7 +93,13 @@ export function BoardProvider({ children }) {
       heldBoard.current = null;
       requests.current.board?.abort();
       ++sequence.current.board;
-      patch({ board: null, boardRole: null, loadingBoard: Boolean(id), error: '' });
+      patch({
+        board: null,
+        boardRole: null,
+        loadingBoard: Boolean(id),
+        error: '',
+        boardError: '',
+      });
       if (id) void loadBoard(id);
     },
     [loadBoard, patch],
@@ -213,15 +222,16 @@ export function BoardProvider({ children }) {
     <BoardContext.Provider
       value={{
         ...state,
+        error: state.error || state.boardError || state.listError,
         run,
         selectBoard,
         loadList,
         loadBoard,
         changePage: (page) => {
-          patch({ loadingList: true, error: '' });
+          patch({ loadingList: true, error: '', listError: '' });
           void loadList(page);
         },
-        clearError: () => patch({ error: '' }),
+        clearError: () => patch({ error: '', boardError: '', listError: '' }),
       }}
     >
       {children}

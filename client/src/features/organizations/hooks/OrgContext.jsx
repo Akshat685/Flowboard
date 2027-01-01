@@ -47,8 +47,9 @@ export function OrgProvider({ user, onOrgSwitch, children }) {
         if (target) setActiveOrg(target);
         // Notify parent so auth context can refresh user and boards can reload
         onOrgSwitch?.();
+        return { ok: true };
       } catch (err) {
-        setError(errorMessage(err));
+        return { ok: false, error: errorMessage(err) };
       }
     },
     [organizations, onOrgSwitch],
@@ -61,8 +62,9 @@ export function OrgProvider({ user, onOrgSwitch, children }) {
         await orgApi.create(name);
         await loadOrgs();
         onOrgSwitch?.();
+        return { ok: true };
       } catch (err) {
-        setError(errorMessage(err));
+        return { ok: false, error: errorMessage(err) };
       }
     },
     [loadOrgs, onOrgSwitch],

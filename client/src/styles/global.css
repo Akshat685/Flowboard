@@ -1177,6 +1177,12 @@ label,
 
 .error-banner {
   margin: var(--space-4) clamp(var(--space-4), 3vw, var(--space-8)) 0;
+  /* Stay visible when a save fails further down a long board. */
+  position: sticky;
+  top: calc(var(--topbar-height) + var(--space-3));
+  z-index: calc(var(--z-sticky) - 1);
+  background:
+    linear-gradient(var(--color-danger-50), var(--color-danger-50)), var(--color-surface-raised);
 }
 
 .error-banner-content,

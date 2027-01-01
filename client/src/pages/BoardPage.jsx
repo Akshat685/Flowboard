@@ -55,7 +55,7 @@ export default function BoardPage() {
   const { boardId } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { board, boardRole, loadingBoard, busy, run, selectBoard } = useBoards();
+  const { board, boardRole, loadingBoard, busy, error, run, selectBoard } = useBoards();
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [descOpen, setDescOpen] = useState(false);
@@ -272,6 +272,7 @@ export default function BoardPage() {
         maxLength={120}
         submitLabel="Save name"
         busy={busy}
+        error={error}
         onSubmit={async (title) => {
           const ok = await run(() => api.updateBoard(board._id, { title }, board.__v));
           if (ok) toast.success('Board renamed');
@@ -291,6 +292,7 @@ export default function BoardPage() {
         maxLength={2000}
         submitLabel="Save description"
         busy={busy}
+        error={error}
         onSubmit={async (description) => {
           const ok = await run(() => api.updateBoard(board._id, { description }, board.__v));
           if (ok) toast.success('Board description updated');
@@ -305,6 +307,7 @@ export default function BoardPage() {
         message={`Delete "${board.title}" along with all columns, cards, and comments? This cannot be undone.`}
         confirmLabel="Delete board"
         busy={busy}
+        error={error}
         onConfirm={async () => {
           const result = await run(async () => {
             await api.deleteBoard(board._id, board.__v);

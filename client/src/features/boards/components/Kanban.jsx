@@ -82,13 +82,13 @@ function CardComments({ board, columnId, cardId, comments, run, busy, onRequestD
       )}
       <form
         className="comment-form"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
           if (!text.trim() || busy) return;
-          void run(() =>
+          const saved = await run(() =>
             api.addComment(board._id, columnId, cardId, { text: text.trim() }, board.__v),
           );
-          setText('');
+          if (saved) setText('');
         }}
       >
         <input
@@ -129,7 +129,7 @@ function matchesFilter(card, filter) {
 }
 
 export function Kanban({ board: currentBoard, readOnly = false, filter = DEFAULT_FILTER }) {
-  const { run, busy } = useBoards();
+  const { run, busy, error } = useBoards();
   const toast = useToast();
   const [editing, setEditing] = useState(null);
   const [dragBoard, setDragBoard] = useState(null);
@@ -454,6 +454,7 @@ export function Kanban({ board: currentBoard, readOnly = false, filter = DEFAULT
         maxLength={80}
         submitLabel="Save name"
         busy={busy}
+        error={error}
         onSubmit={async (title) => {
           const ok = await run(() =>
             api.updateColumn(board._id, renameColumn._id, { title }, board.__v),

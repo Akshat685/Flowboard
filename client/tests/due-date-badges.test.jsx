@@ -125,6 +125,48 @@ describe('formatDueDate', () => {
   });
 });
 
+// ─── Time zones ───────────────────────────────────────────────────
+describe('due dates in different time zones', () => {
+  const originalZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  afterEach(() => {
+    vi.useRealTimers();
+    process.env.TZ = originalZone;
+  });
+
+  it.each([
+    ['Pacific/Honolulu', 600],
+    ['America/Los_Angeles', 420],
+    ['America/New_York', 240],
+    ['UTC', 0],
+    ['Asia/Kolkata', -330],
+    ['Pacific/Kiritimati', -840],
+  ])('shows the chosen day all day long in %s', (zone, offset) => {
+    process.env.TZ = zone;
+    // Proves the zone really changed, so this test cannot pass by accident.
+    expect(new Date(2026, 8, 24).getTimezoneOffset()).toBe(offset);
+    for (const hour of [0, 12, 23]) {
+      vi.useFakeTimers({ now: new Date(2026, 8, 24, hour, 30) });
+      expect(formatDueDate('2026-09-23T00:00:00.000Z')).toBe('1 day overdue');
+      expect(formatDueDate('2026-09-24T00:00:00.000Z')).toBe('Due today');
+      expect(formatDueDate('2026-09-25T00:00:00.000Z')).toBe('Due tomorrow');
+      expect(formatDueDate('2026-10-01T00:00:00.000Z')).toBe('Due Oct 1');
+      expect(dueDateStatus('2026-09-23T00:00:00.000Z')).toBe('overdue');
+      expect(dueDateStatus('2026-09-24T00:00:00.000Z')).toBe('due-soon');
+      expect(dueDateStatus('2026-09-26T00:00:00.000Z')).toBe('upcoming');
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts calendar days across a daylight-saving change', () => {
+    process.env.TZ = 'America/New_York';
+    // Clocks go forward on 2026-03-08, so these two days last only 47 hours.
+    vi.useFakeTimers({ now: new Date(2026, 2, 7, 12) });
+    expect(dueDateStatus('2026-03-08T00:00:00.000Z')).toBe('due-soon');
+    expect(dueDateStatus('2026-03-09T00:00:00.000Z')).toBe('upcoming');
+  });
+});
+
 // ─── Integration tests: badge rendering in Kanban ─────────────────
 describe('due date badges on cards', () => {
   beforeEach(() => {

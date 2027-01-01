@@ -337,6 +337,7 @@ export default function OrgSettingsPage() {
         maxLength={100}
         submitLabel="Save name"
         busy={busy}
+        error={error}
         onSubmit={handleRename}
         onClose={() => setRenameOpen(false)}
       />
@@ -351,6 +352,7 @@ export default function OrgSettingsPage() {
         }
         confirmLabel="Remove member"
         busy={busy}
+        error={error}
         onConfirm={handleRemove}
         onClose={() => setConfirmRemove(null)}
       />
@@ -361,6 +363,7 @@ export default function OrgSettingsPage() {
         message={`Permanently delete ${activeOrg.name}? This action cannot be undone.`}
         confirmLabel="Delete organization"
         busy={busy}
+        error={error}
         onConfirm={handleDeleteOrg}
         onClose={() => setConfirmDeleteOrg(false)}
       />

@@ -73,6 +73,8 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', children })
   return typeof document !== 'undefined' ? createPortal(modal, document.body) : modal;
 }
 
+// `error` is the parent's latest save error. Dialogs show it only after their own attempt,
+// because the page behind an open dialog is covered.
 export function ConfirmDialog({
   open,
   title,
@@ -81,9 +83,16 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   destructive = true,
   busy = false,
+  error = '',
   onConfirm,
   onClose,
 }) {
+  const [attempted, setAttempted] = useState(false);
+
+  useEffect(() => {
+    if (open) setAttempted(false);
+  }, [open]);
+
   return (
     <Modal open={open} onClose={onClose} title={title} size="sm">
       <div className="confirm-dialog-body">
@@ -94,6 +103,11 @@ export function ConfirmDialog({
         )}
         <p className="confirm-dialog-message">{message}</p>
       </div>
+      {attempted && !busy && error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="modal-footer">
         <button
           type="button"
@@ -108,7 +122,10 @@ export function ConfirmDialog({
           className={`btn btn-sm ${destructive ? 'btn-danger' : 'btn-primary'}`}
           disabled={busy}
           autoFocus
-          onClick={onConfirm}
+          onClick={() => {
+            setAttempted(true);
+            void onConfirm();
+          }}
         >
           {confirmLabel}
         </button>
@@ -128,27 +145,38 @@ export function PromptDialog({
   maxLength = 120,
   submitLabel = 'Save',
   busy = false,
+  error = '',
   onSubmit,
   onClose,
 }) {
   const [value, setValue] = useState(initialValue);
-  const [error, setError] = useState('');
+  const [invalid, setInvalid] = useState('');
+  const [attempted, setAttempted] = useState(false);
+  const initialRef = useRef(initialValue);
+  const message = invalid || (attempted && !busy ? error : '');
 
   useEffect(() => {
+    initialRef.current = initialValue;
+  }, [initialValue]);
+
+  // Reset only on opening: a live update must not replace what the user is typing.
+  useEffect(() => {
     if (open) {
-      setValue(initialValue ?? '');
-      setError('');
+      setValue(initialRef.current ?? '');
+      setInvalid('');
+      setAttempted(false);
     }
-  }, [open, initialValue]);
+  }, [open]);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (busy) return;
     const trimmed = value.trim();
     if (!allowEmpty && !trimmed) {
-      setError('Enter a value before saving.');
+      setInvalid('Enter a value before saving.');
       return;
     }
+    setAttempted(true);
     const result = await onSubmit(allowEmpty ? value : trimmed);
     if (result !== false) onClose();
   };
@@ -168,7 +196,8 @@ export function PromptDialog({
               disabled={busy}
               onChange={(e) => {
                 setValue(e.target.value);
-                if (error) setError('');
+                setInvalid('');
+                setAttempted(false);
               }}
             />
           ) : (
@@ -181,14 +210,15 @@ export function PromptDialog({
               disabled={busy}
               onChange={(e) => {
                 setValue(e.target.value);
-                if (error) setError('');
+                setInvalid('');
+                setAttempted(false);
               }}
             />
           )}
         </label>
-        {error && (
+        {message && (
           <p className="field-error" role="alert">
-            {error}
+            {message}
           </p>
         )}
         <div className="modal-footer">

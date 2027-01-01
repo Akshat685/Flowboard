@@ -218,6 +218,7 @@ export function ShareBoard({ board, boardRole, busy: parentBusy }) {
         }
         confirmLabel="Remove"
         busy={busy}
+        error={error}
         onConfirm={handleRemove}
         onClose={() => setConfirmRemove(null)}
       />

@@ -1,4 +1,16 @@
 /**
+ * Whole calendar days from the user's today until the due date (negative when overdue).
+ * A due date is a day without a time, stored as midnight UTC, so its day is read in UTC.
+ * "Today" is the user's local day. Comparing both as UTC days avoids daylight-saving shifts.
+ */
+function daysUntil(due) {
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const dueDay = Date.UTC(due.getUTCFullYear(), due.getUTCMonth(), due.getUTCDate());
+  return (dueDay - today) / (24 * 60 * 60 * 1000);
+}
+
+/**
  * Determine the urgency status of a due date relative to the user's local time.
  * Returns null | 'overdue' | 'due-soon' | 'upcoming'.
  */
@@ -7,17 +19,10 @@ export function dueDateStatus(dueDate) {
   const due = new Date(dueDate);
   if (Number.isNaN(due.getTime())) return null;
 
-  // Compare using local calendar days so "today" matches the user's timezone.
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfDueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
-
-  if (startOfDueDay < startOfToday) return 'overdue';
-
-  const msIn48h = 48 * 60 * 60 * 1000;
-  if (startOfDueDay.getTime() - startOfToday.getTime() < msIn48h) return 'due-soon';
-
-  return 'upcoming';
+  const days = daysUntil(due);
+  if (days < 0) return 'overdue';
+  // Today or tomorrow
+  return days < 2 ? 'due-soon' : 'upcoming';
 }
 
 const shortMonths = [
@@ -44,11 +49,7 @@ export function formatDueDate(dueDate) {
   const due = new Date(dueDate);
   if (Number.isNaN(due.getTime())) return '';
 
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfDueDay = new Date(due.getFullYear(), due.getMonth(), due.getDate());
-  const diffMs = startOfDueDay.getTime() - startOfToday.getTime();
-  const diffDays = Math.round(diffMs / (24 * 60 * 60 * 1000));
+  const diffDays = daysUntil(due);
 
   if (diffDays < 0) {
     const overdue = Math.abs(diffDays);
@@ -56,5 +57,5 @@ export function formatDueDate(dueDate) {
   }
   if (diffDays === 0) return 'Due today';
   if (diffDays === 1) return 'Due tomorrow';
-  return `Due ${shortMonths[due.getMonth()]} ${due.getDate()}`;
+  return `Due ${shortMonths[due.getUTCMonth()]} ${due.getUTCDate()}`;
 }

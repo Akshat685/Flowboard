@@ -11,6 +11,7 @@ export function OrgSwitcher({ onNavigate }) {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  const [createError, setCreateError] = useState('');
   const containerRef = useRef(null);
 
   useEffect(() => {
@@ -40,12 +41,23 @@ export function OrgSwitcher({ onNavigate }) {
     e.preventDefault();
     if (!name.trim() || busy) return;
     setBusy(true);
-    await createOrg(name.trim());
+    setCreateError('');
+    const result = await createOrg(name.trim());
+    setBusy(false);
+    if (!result.ok) {
+      setCreateError(result.error);
+      return;
+    }
     toast.success(`Workspace "${name.trim()}" created`);
     setName('');
     setShowCreate(false);
     setOpen(false);
-    setBusy(false);
+  };
+
+  const handleSwitch = async (org) => {
+    const result = await switchOrg(org._id);
+    if (result.ok) toast.info(`Switched to ${org.name}`);
+    else toast.error(`Could not switch to ${org.name}. ${result.error}`);
   };
 
   return (
@@ -85,10 +97,7 @@ export function OrgSwitcher({ onNavigate }) {
                       className={`org-menu-item ${isSelected ? 'selected' : ''}`}
                       onClick={() => {
                         setOpen(false);
-                        if (!isSelected) {
-                          void switchOrg(org._id);
-                          toast.info(`Switched to ${org.name}`);
-                        }
+                        if (!isSelected) void handleSwitch(org);
                         onNavigate?.();
                       }}
                     >
@@ -142,10 +151,18 @@ export function OrgSwitcher({ onNavigate }) {
                 aria-label="New organization name"
                 maxLength={100}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setCreateError('');
+                }}
                 disabled={busy}
                 autoFocus
               />
+              {createError && (
+                <p className="field-error" role="alert">
+                  {createError}
+                </p>
+              )}
               <div className="org-create-actions">
                 <button
                   type="submit"
@@ -160,6 +177,7 @@ export function OrgSwitcher({ onNavigate }) {
                   onClick={() => {
                     setShowCreate(false);
                     setName('');
+                    setCreateError('');
                   }}
                 >
                   Cancel
