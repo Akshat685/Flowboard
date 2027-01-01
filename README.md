@@ -576,12 +576,13 @@ export function createApplication() {
     app.use(morgan(config.NODE_ENV === 'production' ? prodFormat : 'dev'));
   }
 
-  // General API rate limiter — 200 requests per 15 minutes
+  // General API rate limiter. Every save also reloads data, and offices share one IP
+  // address, so this must stay well above normal use. Sign-in has its own strict limit.
   app.use(
     '/api',
     rateLimit({
       windowMs: 15 * 60 * 1000,
-      limit: 200,
+      limit: 2000,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
       message: { error: 'Too many requests. Please try again later.' },
@@ -2419,7 +2420,7 @@ export default function BoardPage() {
   const { boardId } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { board, boardRole, loadingBoard, busy, run, selectBoard } = useBoards();
+  const { board, boardRole, loadingBoard, busy, error, run, selectBoard } = useBoards();
 
   const [renameOpen, setRenameOpen] = useState(false);
   const [descOpen, setDescOpen] = useState(false);
@@ -2636,6 +2637,7 @@ export default function BoardPage() {
         maxLength={120}
         submitLabel="Save name"
         busy={busy}
+        error={error}
         onSubmit={async (title) => {
           const ok = await run(() => api.updateBoard(board._id, { title }, board.__v));
           if (ok) toast.success('Board renamed');
@@ -2655,6 +2657,7 @@ export default function BoardPage() {
         maxLength={2000}
         submitLabel="Save description"
         busy={busy}
+        error={error}
         onSubmit={async (description) => {
           const ok = await run(() => api.updateBoard(board._id, { description }, board.__v));
           if (ok) toast.success('Board description updated');
@@ -2669,6 +2672,7 @@ export default function BoardPage() {
         message={`Delete "${board.title}" along with all columns, cards, and comments? This cannot be undone.`}
         confirmLabel="Delete board"
         busy={busy}
+        error={error}
         onConfirm={async () => {
           const result = await run(async () => {
             await api.deleteBoard(board._id, board.__v);
@@ -4169,6 +4173,12 @@ label,
 
 .error-banner {
   margin: var(--space-4) clamp(var(--space-4), 3vw, var(--space-8)) 0;
+  /* Stay visible when a save fails further down a long board. */
+  position: sticky;
+  top: calc(var(--topbar-height) + var(--space-3));
+  z-index: calc(var(--z-sticky) - 1);
+  background:
+    linear-gradient(var(--color-danger-50), var(--color-danger-50)), var(--color-surface-raised);
 }
 
 .error-banner-content,
@@ -6414,7 +6424,10 @@ const initial = {
   loadingList: true,
   loadingBoard: false,
   busy: false,
+  // Kept apart so a successful reload never hides a failed save.
   error: '',
+  listError: '',
+  boardError: '',
   live: false,
 };
 export function BoardProvider({ children }) {
@@ -6422,6 +6435,8 @@ export function BoardProvider({ children }) {
   const activeId = useRef(null);
   const sequence = useRef({ list: 0, board: 0 });
   const pending = useRef(false);
+  const heldBoard = useRef(null);
+  const notices = useRef([]);
   const mounted = useRef(true);
   const listPage = useRef(1);
   const requests = useRef({ list: null, board: null });
@@ -6444,12 +6459,12 @@ export function BoardProvider({ children }) {
         } = await boardsApi.boards(page, { signal: controller.signal });
         if (seq === sequence.current.list) {
           listPage.current = currentPage;
-          patch({ boards, page: currentPage, pages, total, loadingList: false, error: '' });
+          patch({ boards, page: currentPage, pages, total, loadingList: false, listError: '' });
         }
       } catch (error) {
         if (error.name === 'AbortError') return;
         if (seq === sequence.current.list)
-          patch({ error: errorMessage(error), loadingList: false });
+          patch({ listError: errorMessage(error), loadingList: false });
       }
     },
     [patch],
@@ -6463,16 +6478,20 @@ export function BoardProvider({ children }) {
       const seq = ++sequence.current.board;
       try {
         const { board, role } = await boardsApi.board(id, { signal: controller.signal });
-        if (id === activeId.current && seq === sequence.current.board)
-          patch({ board, boardRole: role || null, loadingBoard: false, error: '' });
+        if (id === activeId.current && seq === sequence.current.board) {
+          heldBoard.current = board;
+          patch({ board, boardRole: role || null, loadingBoard: false, boardError: '' });
+        }
       } catch (error) {
         if (error.name === 'AbortError') return;
-        if (id === activeId.current && seq === sequence.current.board)
+        if (id === activeId.current && seq === sequence.current.board) {
+          if (errorStatus(error) === 404) heldBoard.current = null;
           patch({
-            error: errorMessage(error),
+            boardError: errorMessage(error),
             loadingBoard: false,
             ...(errorStatus(error) === 404 ? { board: null } : {}),
           });
+        }
       }
     },
     [patch],
@@ -6480,12 +6499,32 @@ export function BoardProvider({ children }) {
   const selectBoard = useCallback(
     (id) => {
       activeId.current = id;
+      heldBoard.current = null;
       requests.current.board?.abort();
       ++sequence.current.board;
-      patch({ board: null, boardRole: null, loadingBoard: Boolean(id), error: '' });
+      patch({
+        board: null,
+        boardRole: null,
+        loadingBoard: Boolean(id),
+        error: '',
+        boardError: '',
+      });
       if (id) void loadBoard(id);
     },
     [loadBoard, patch],
+  );
+  const handleNotices = useCallback(
+    (items) => {
+      // Skip notices about a version this tab already has, such as our own saves.
+      const fresh = items.filter(({ boardId, version }) => {
+        const held = heldBoard.current;
+        return !(held?._id === boardId && Number.isInteger(version) && version <= held.__v);
+      });
+      if (!fresh.length) return;
+      void loadList();
+      if (fresh.some(({ boardId }) => boardId === activeId.current)) void loadBoard();
+    },
+    [loadBoard, loadList],
   );
   const run = useCallback(
     async (operation) => {
@@ -6498,14 +6537,25 @@ export function BoardProvider({ children }) {
       } catch (error) {
         patch({ error: errorMessage(error) });
       } finally {
-        // Also reconcile after 409 conflicts or ambiguous network failures.
-        await Promise.all([loadList(), loadBoard()]);
+        const saved = result?.board;
+        if (saved && saved._id === activeId.current) {
+          // The write already returned the saved board, so do not fetch it again.
+          requests.current.board?.abort();
+          ++sequence.current.board;
+          heldBoard.current = saved;
+          patch({ board: saved, loadingBoard: false });
+          await loadList();
+        } else {
+          // Also reconcile after 409 conflicts or ambiguous network failures.
+          await Promise.all([loadList(), loadBoard()]);
+        }
         pending.current = false;
         patch({ busy: false });
+        handleNotices(notices.current.splice(0));
       }
       return result;
     },
-    [loadBoard, loadList, patch],
+    [handleNotices, loadBoard, loadList, patch],
   );
   useEffect(() => {
     mounted.current = true;
@@ -6539,9 +6589,10 @@ export function BoardProvider({ children }) {
       patch({ live: true });
       refresh();
     });
-    socket.on('boards:changed', ({ boardId }) => {
-      void loadList();
-      if (boardId === activeId.current) void loadBoard();
+    socket.on('boards:changed', (notice) => {
+      // Wait for a running save: its result decides which notices are still news.
+      if (pending.current) notices.current.push(notice);
+      else handleNotices([notice]);
     });
     socket.on('connect_error', () => {
       patch({ live: false });
@@ -6575,20 +6626,21 @@ export function BoardProvider({ children }) {
       clearInterval(timer);
       window.removeEventListener('focus', refresh);
     };
-  }, [loadList, loadBoard, patch]);
+  }, [handleNotices, loadList, loadBoard, patch]);
   return (
     <BoardContext.Provider
       value={{
         ...state,
+        error: state.error || state.boardError || state.listError,
         run,
         selectBoard,
         loadList,
         loadBoard,
         changePage: (page) => {
-          patch({ loadingList: true, error: '' });
+          patch({ loadingList: true, error: '', listError: '' });
           void loadList(page);
         },
-        clearError: () => patch({ error: '' }),
+        clearError: () => patch({ error: '', boardError: '', listError: '' }),
       }}
     >
       {children}
@@ -6884,6 +6936,7 @@ import { objectId } from './boards.validation.js';
 import { AppError } from '../../errors/AppError.js';
 import {
   createOwnerMembership,
+  ensureOwnerMembership,
   getUserBoardIds,
   getUserBoardRole,
   removeAllMemberships,
@@ -6908,16 +6961,18 @@ function checkVersion(board, version) {
     throw new AppError(409, 'This board changed. Reload it and retry your action.');
 }
 export function boardService(io) {
-  const notify = async (board) => {
+  const notify = async (board, { deleted = false } = {}) => {
+    // The version lets a tab ignore notices about changes it already has.
+    const notice = { boardId: board._id.toString(), ...(deleted ? {} : { version: board.__v }) };
     // Notify the owner
-    io.to(`user:${board.owner}`).emit('boards:changed', { boardId: board._id.toString() });
+    io.to(`user:${board.owner}`).emit('boards:changed', notice);
     // Also notify all members (their user rooms)
     const { listBoardMembers } = await import('./members.service.js');
     try {
       const members = await listBoardMembers(board._id);
       for (const member of members) {
         if (member.userId !== board.owner.toString()) {
-          io.to(`user:${member.userId}`).emit('boards:changed', { boardId: board._id.toString() });
+          io.to(`user:${member.userId}`).emit('boards:changed', notice);
         }
       }
     } catch {
@@ -6931,9 +6986,9 @@ export function boardService(io) {
   };
   return {
     async list(userId, { page, limit }, organizationId) {
-      // Get all board IDs the user has membership on
+      // Boards the user is a member of, plus boards they own from before sharing existed
       const boardIds = await getUserBoardIds(userId);
-      const filter = { _id: { $in: boardIds } };
+      const filter = { $or: [{ _id: { $in: boardIds } }, { owner: userId }] };
       // If an active org is set, only show boards belonging to that org
       if (organizationId) {
         filter.organization = organizationId;
@@ -6969,8 +7024,14 @@ export function boardService(io) {
      */
     async findAccessible(userId, id) {
       const boardId = objectId.parse(id);
-      const role = await getUserBoardRole(boardId, userId);
-      if (!role) throw new AppError(404, 'Board not found');
+      let role = await getUserBoardRole(boardId, userId);
+      if (!role) {
+        // Owners of boards created before sharing existed have no membership entry yet.
+        if (!(await Board.exists({ _id: boardId, owner: userId })))
+          throw new AppError(404, 'Board not found');
+        await ensureOwnerMembership(boardId, userId);
+        role = 'owner';
+      }
       const board = await Board.findById(boardId);
       if (!board) throw new AppError(404, 'Board not found');
       return { board, role };
@@ -6986,7 +7047,7 @@ export function boardService(io) {
       if (!result.deletedCount)
         throw new AppError(409, 'This board changed. Reload it and retry your action.');
       await removeAllMemberships(board._id);
-      await notify(board);
+      await notify(board, { deleted: true });
     },
     async createColumn(board, input, version) {
       checkVersion(board, version);
@@ -7329,13 +7390,13 @@ function CardComments({ board, columnId, cardId, comments, run, busy, onRequestD
       )}
       <form
         className="comment-form"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
           if (!text.trim() || busy) return;
-          void run(() =>
+          const saved = await run(() =>
             api.addComment(board._id, columnId, cardId, { text: text.trim() }, board.__v),
           );
-          setText('');
+          if (saved) setText('');
         }}
       >
         <input
@@ -7376,7 +7437,7 @@ function matchesFilter(card, filter) {
 }
 
 export function Kanban({ board: currentBoard, readOnly = false, filter = DEFAULT_FILTER }) {
-  const { run, busy } = useBoards();
+  const { run, busy, error } = useBoards();
   const toast = useToast();
   const [editing, setEditing] = useState(null);
   const [dragBoard, setDragBoard] = useState(null);
@@ -7701,6 +7762,7 @@ export function Kanban({ board: currentBoard, readOnly = false, filter = DEFAULT
         maxLength={80}
         submitLabel="Save name"
         busy={busy}
+        error={error}
         onSubmit={async (title) => {
           const ok = await run(() =>
             api.updateColumn(board._id, renameColumn._id, { title }, board.__v),
@@ -8621,7 +8683,7 @@ test('real-time notifications require valid cookies and are isolated per user', 
   otherSocket.on('boards:changed', (payload) => leaked.push(payload));
   const changed = event(socket, 'boards:changed');
   const board = (await protect(owner.post('/api/boards')).send({ title: 'Live' })).body.board;
-  assert.equal((await changed).boardId, board._id);
+  assert.deepEqual(await changed, { boardId: board._id, version: board.__v });
   // Give the independent socket's transport a turn to deliver any accidental broadcast.
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(leaked.length, 0);
@@ -8778,6 +8840,43 @@ test('API reconnects to MongoDB after the connection drops', async () => {
   assert.equal(mongoose.connection.readyState, 0);
   assert.equal((await agent.get('/api/boards')).status, 200);
   assert.equal((await request(app).get('/api/ready')).status, 200);
+});
+test('boards created before sharing existed stay visible and editable for their owner only', async () => {
+  const owner = request.agent(app),
+    other = request.agent(app);
+  const ownerId = (await registerAndLogin(owner, 'legacy-owner')).body.user._id;
+  await registerAndLogin(other, 'legacy-other');
+  // Written directly, without the membership entry that the API creates today.
+  const legacy = await Board.create({ owner: ownerId, title: 'Before sharing', columns: [] });
+  const path = `/api/boards/${legacy._id}`;
+  assert.equal((await owner.get('/api/boards')).body.total, 1);
+  assert.equal((await other.get('/api/boards')).body.total, 0);
+  assert.equal((await other.get(path)).status, 404);
+  assert.equal(await BoardMember.countDocuments({ board: legacy._id }), 0);
+  // Simultaneous first visits must not fail or create duplicate entries.
+  const visits = await Promise.all(Array.from({ length: 5 }, () => owner.get(path)));
+  for (const visit of visits) {
+    assert.equal(visit.status, 200);
+    assert.equal(visit.body.role, 'owner');
+  }
+  assert.equal(await BoardMember.countDocuments({ board: legacy._id }), 1);
+  const renamed = await protect(owner.patch(path)).send({ title: 'Renamed', version: 0 });
+  assert.equal(renamed.status, 200);
+  const shared = await protect(owner.post(`${path}/members`)).send({
+    email: 'legacy-other@example.com',
+    role: 'viewer',
+  });
+  assert.equal(shared.status, 201);
+  assert.equal((await other.get(path)).body.role, 'viewer');
+  assert.equal((await owner.get('/api/boards')).body.total, 1);
+});
+test('normal heavy use stays below the general rate limit', async () => {
+  for (let batch = 0; batch < 20; batch += 1) {
+    const responses = await Promise.all(
+      Array.from({ length: 25 }, () => request(server).get('/api/auth/me')),
+    );
+    for (const response of responses) assert.equal(response.status, 401);
+  }
 });
 ```
 
