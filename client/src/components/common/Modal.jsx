@@ -5,6 +5,13 @@ import { AlertTriangle, X } from 'lucide-react';
 export function Modal({ open, onClose, title, subtitle, size = 'md', children }) {
   const titleId = useId();
   const panelRef = useRef(null);
+  const closeRef = useRef(onClose);
+
+  // Parents often pass a new onClose on every render. Keep it out of the effect below,
+  // or each keystroke would re-run its cleanup and move focus out of the dialog.
+  useEffect(() => {
+    closeRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -12,7 +19,7 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', children })
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        onClose();
+        closeRef.current();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -26,7 +33,7 @@ export function Modal({ open, onClose, title, subtitle, size = 'md', children })
         previousFocus.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

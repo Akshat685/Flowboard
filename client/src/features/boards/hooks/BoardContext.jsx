@@ -23,6 +23,8 @@ export function BoardProvider({ children }) {
   const activeId = useRef(null);
   const sequence = useRef({ list: 0, board: 0 });
   const pending = useRef(false);
+  const heldBoard = useRef(null);
+  const notices = useRef([]);
   const mounted = useRef(true);
   const listPage = useRef(1);
   const requests = useRef({ list: null, board: null });
@@ -64,16 +66,20 @@ export function BoardProvider({ children }) {
       const seq = ++sequence.current.board;
       try {
         const { board, role } = await boardsApi.board(id, { signal: controller.signal });
-        if (id === activeId.current && seq === sequence.current.board)
+        if (id === activeId.current && seq === sequence.current.board) {
+          heldBoard.current = board;
           patch({ board, boardRole: role || null, loadingBoard: false, error: '' });
+        }
       } catch (error) {
         if (error.name === 'AbortError') return;
-        if (id === activeId.current && seq === sequence.current.board)
+        if (id === activeId.current && seq === sequence.current.board) {
+          if (errorStatus(error) === 404) heldBoard.current = null;
           patch({
             error: errorMessage(error),
             loadingBoard: false,
             ...(errorStatus(error) === 404 ? { board: null } : {}),
           });
+        }
       }
     },
     [patch],
@@ -81,12 +87,26 @@ export function BoardProvider({ children }) {
   const selectBoard = useCallback(
     (id) => {
       activeId.current = id;
+      heldBoard.current = null;
       requests.current.board?.abort();
       ++sequence.current.board;
       patch({ board: null, boardRole: null, loadingBoard: Boolean(id), error: '' });
       if (id) void loadBoard(id);
     },
     [loadBoard, patch],
+  );
+  const handleNotices = useCallback(
+    (items) => {
+      // Skip notices about a version this tab already has, such as our own saves.
+      const fresh = items.filter(({ boardId, version }) => {
+        const held = heldBoard.current;
+        return !(held?._id === boardId && Number.isInteger(version) && version <= held.__v);
+      });
+      if (!fresh.length) return;
+      void loadList();
+      if (fresh.some(({ boardId }) => boardId === activeId.current)) void loadBoard();
+    },
+    [loadBoard, loadList],
   );
   const run = useCallback(
     async (operation) => {
@@ -99,14 +119,25 @@ export function BoardProvider({ children }) {
       } catch (error) {
         patch({ error: errorMessage(error) });
       } finally {
-        // Also reconcile after 409 conflicts or ambiguous network failures.
-        await Promise.all([loadList(), loadBoard()]);
+        const saved = result?.board;
+        if (saved && saved._id === activeId.current) {
+          // The write already returned the saved board, so do not fetch it again.
+          requests.current.board?.abort();
+          ++sequence.current.board;
+          heldBoard.current = saved;
+          patch({ board: saved, loadingBoard: false });
+          await loadList();
+        } else {
+          // Also reconcile after 409 conflicts or ambiguous network failures.
+          await Promise.all([loadList(), loadBoard()]);
+        }
         pending.current = false;
         patch({ busy: false });
+        handleNotices(notices.current.splice(0));
       }
       return result;
     },
-    [loadBoard, loadList, patch],
+    [handleNotices, loadBoard, loadList, patch],
   );
   useEffect(() => {
     mounted.current = true;
@@ -140,9 +171,10 @@ export function BoardProvider({ children }) {
       patch({ live: true });
       refresh();
     });
-    socket.on('boards:changed', ({ boardId }) => {
-      void loadList();
-      if (boardId === activeId.current) void loadBoard();
+    socket.on('boards:changed', (notice) => {
+      // Wait for a running save: its result decides which notices are still news.
+      if (pending.current) notices.current.push(notice);
+      else handleNotices([notice]);
     });
     socket.on('connect_error', () => {
       patch({ live: false });
@@ -176,7 +208,7 @@ export function BoardProvider({ children }) {
       clearInterval(timer);
       window.removeEventListener('focus', refresh);
     };
-  }, [loadList, loadBoard, patch]);
+  }, [handleNotices, loadList, loadBoard, patch]);
   return (
     <BoardContext.Provider
       value={{

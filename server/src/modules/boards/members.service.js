@@ -10,6 +10,23 @@ export async function createOwnerMembership(boardId, userId) {
 }
 
 /**
+ * Boards created before sharing existed have an owner but no membership entry.
+ * Add the missing entry (safe to repeat and safe under simultaneous requests).
+ */
+export async function ensureOwnerMembership(boardId, userId) {
+  try {
+    await BoardMember.updateOne(
+      { board: boardId, user: userId },
+      { $setOnInsert: { role: 'owner' } },
+      { upsert: true },
+    );
+  } catch (error) {
+    // Another request added the same entry first.
+    if (error.code !== 11000) throw error;
+  }
+}
+
+/**
  * Remove all memberships for a board (used when deleting a board).
  */
 export async function removeAllMemberships(boardId) {

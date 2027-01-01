@@ -141,6 +141,6 @@ Each HTTP request is logged with a unique `X-Request-Id` for traceability.
 - [ ] MongoDB uses authentication
 - [ ] TLS termination at reverse proxy
 - [ ] `.env` is NOT committed to git
-- [ ] Rate limiting is active (200 req/15min API, 30 req/15min auth)
+- [ ] Rate limiting is active (2000 req/15min API, 30 req/15min auth)
 - [ ] Database backups configured
 - [ ] Monitoring alerts on `/api/ready` failures

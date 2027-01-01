@@ -189,12 +189,13 @@ export function createApplication() {
     app.use(morgan(config.NODE_ENV === 'production' ? prodFormat : 'dev'));
   }
 
-  // General API rate limiter — 200 requests per 15 minutes
+  // General API rate limiter. Every save also reloads data, and offices share one IP
+  // address, so this must stay well above normal use. Sign-in has its own strict limit.
   app.use(
     '/api',
     rateLimit({
       windowMs: 15 * 60 * 1000,
-      limit: 200,
+      limit: 2000,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
       message: { error: 'Too many requests. Please try again later.' },

@@ -311,7 +311,7 @@ test('real-time notifications require valid cookies and are isolated per user', 
   otherSocket.on('boards:changed', (payload) => leaked.push(payload));
   const changed = event(socket, 'boards:changed');
   const board = (await protect(owner.post('/api/boards')).send({ title: 'Live' })).body.board;
-  assert.equal((await changed).boardId, board._id);
+  assert.deepEqual(await changed, { boardId: board._id, version: board.__v });
   // Give the independent socket's transport a turn to deliver any accidental broadcast.
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(leaked.length, 0);
@@ -468,4 +468,41 @@ test('API reconnects to MongoDB after the connection drops', async () => {
   assert.equal(mongoose.connection.readyState, 0);
   assert.equal((await agent.get('/api/boards')).status, 200);
   assert.equal((await request(app).get('/api/ready')).status, 200);
+});
+test('boards created before sharing existed stay visible and editable for their owner only', async () => {
+  const owner = request.agent(app),
+    other = request.agent(app);
+  const ownerId = (await registerAndLogin(owner, 'legacy-owner')).body.user._id;
+  await registerAndLogin(other, 'legacy-other');
+  // Written directly, without the membership entry that the API creates today.
+  const legacy = await Board.create({ owner: ownerId, title: 'Before sharing', columns: [] });
+  const path = `/api/boards/${legacy._id}`;
+  assert.equal((await owner.get('/api/boards')).body.total, 1);
+  assert.equal((await other.get('/api/boards')).body.total, 0);
+  assert.equal((await other.get(path)).status, 404);
+  assert.equal(await BoardMember.countDocuments({ board: legacy._id }), 0);
+  // Simultaneous first visits must not fail or create duplicate entries.
+  const visits = await Promise.all(Array.from({ length: 5 }, () => owner.get(path)));
+  for (const visit of visits) {
+    assert.equal(visit.status, 200);
+    assert.equal(visit.body.role, 'owner');
+  }
+  assert.equal(await BoardMember.countDocuments({ board: legacy._id }), 1);
+  const renamed = await protect(owner.patch(path)).send({ title: 'Renamed', version: 0 });
+  assert.equal(renamed.status, 200);
+  const shared = await protect(owner.post(`${path}/members`)).send({
+    email: 'legacy-other@example.com',
+    role: 'viewer',
+  });
+  assert.equal(shared.status, 201);
+  assert.equal((await other.get(path)).body.role, 'viewer');
+  assert.equal((await owner.get('/api/boards')).body.total, 1);
+});
+test('normal heavy use stays below the general rate limit', async () => {
+  for (let batch = 0; batch < 20; batch += 1) {
+    const responses = await Promise.all(
+      Array.from({ length: 25 }, () => request(server).get('/api/auth/me')),
+    );
+    for (const response of responses) assert.equal(response.status, 401);
+  }
 });
