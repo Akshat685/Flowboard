@@ -3,6 +3,7 @@ import { Organization } from './organization.model.js';
 import { OrgMember } from './orgMember.model.js';
 import { User } from '../users/users.model.js';
 import { Board } from '../boards/boards.model.js';
+import { BoardMember } from '../boards/boardMember.model.js';
 import { AppError } from '../../errors/AppError.js';
 
 /**
@@ -199,7 +200,39 @@ export async function changeOrgMemberRole(orgId, callerRole, memberId, newRole) 
 }
 
 /**
+ * Give every board a user owns in an organization to another user.
+ * Safe to run again after a failure: boards whose old owner entry was not removed yet
+ * are still found.
+ */
+async function transferBoards(orgId, fromUserId, toUserId) {
+  const ownerEntries = await BoardMember.distinct('board', { user: fromUserId, role: 'owner' });
+  const boardIds = await Board.distinct('_id', {
+    organization: orgId,
+    $or: [{ owner: fromUserId }, { _id: { $in: ownerEntries } }],
+  });
+  if (!boardIds.length) return;
+
+  await BoardMember.bulkWrite(
+    boardIds.map((board) => ({
+      updateOne: {
+        filter: { board, user: toUserId },
+        update: { $set: { role: 'owner' } },
+        upsert: true,
+      },
+    })),
+  );
+  await Board.updateMany(
+    { _id: { $in: boardIds } },
+    { owner: toUserId },
+    // The owner is otherwise fixed. Keep the "last updated" order of the board list.
+    { overwriteImmutable: true, timestamps: false },
+  );
+  await BoardMember.deleteMany({ board: { $in: boardIds }, user: fromUserId });
+}
+
+/**
  * Remove a member from the organization. Only owners can remove.
+ * Boards the member created there go to the organization's owner.
  */
 export async function removeOrgMember(orgId, callerRole, memberId) {
   if (callerRole !== 'owner') {
@@ -212,6 +245,11 @@ export async function removeOrgMember(orgId, callerRole, memberId) {
     throw new AppError(400, 'Cannot remove the org owner');
   }
 
+  // The membership goes after the boards, so the owner can retry if the transfer fails.
+  const owner = await OrgMember.findOne({ organization: orgId, role: 'owner' })
+    .select('user')
+    .lean();
+  await transferBoards(orgId, membership.user, owner.user);
   await membership.deleteOne();
   await User.updateOne(
     { _id: membership.user, activeOrganization: orgId },

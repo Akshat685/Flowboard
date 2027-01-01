@@ -54,7 +54,9 @@ test('a removed member leaves the organization workspace at once', async () => {
   assert.equal(await activeOrg(member), null);
   assert.equal(await activeOrg(owner), orgId);
   assert.equal((await createBoard(member, 'Afterwards')).body.board.organization, null);
-  assert.deepEqual(await titles(member), ['Afterwards', 'Before switching', 'Inside']);
+  // The board made inside the organization stays there, with its owner.
+  assert.deepEqual(await titles(member), ['Afterwards', 'Before switching']);
+  assert.deepEqual(await titles(owner), ['Inside']);
   assert.equal((await switchTo(member, orgId)).status, 404);
 });
 

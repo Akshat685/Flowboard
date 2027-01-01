@@ -347,7 +347,7 @@ export default function OrgSettingsPage() {
         title="Remove member"
         message={
           confirmRemove
-            ? `Remove ${confirmRemove.name} (${confirmRemove.email}) from ${activeOrg.name}?`
+            ? `Remove ${confirmRemove.name} (${confirmRemove.email}) from ${activeOrg.name}? Boards they created in this organization become yours.`
             : ''
         }
         confirmLabel="Remove member"

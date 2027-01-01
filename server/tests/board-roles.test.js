@@ -1,5 +1,6 @@
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
+import mongoose from 'mongoose';
 import {
   createBoard,
   createOrg,
@@ -12,6 +13,8 @@ import {
   switchTo,
   titles,
 } from './organizationSupport.js';
+const { Board } = await import('../src/modules/boards/boards.model.js');
+const { BoardMember } = await import('../src/modules/boards/boardMember.model.js');
 // One set of accounts for the whole file: the sign-in limit allows only 30 requests.
 const people = {};
 before(async () => {
@@ -151,4 +154,54 @@ test('organization members get live notices, including deletions, and strangers 
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.deepEqual(viewer, [{ boardId: board._id, version }, { boardId: board._id }]);
   assert.deepEqual(stranger, []);
+});
+
+test('boards of a removed member go to the organization owner', async (t) => {
+  const { orgId, board } = await team('handover');
+  const { author, owner, member } = people;
+  const path = `/boards/${board._id}`;
+  await switchTo(author, null);
+  const personal = (await createBoard(author, 'Author private')).body.board;
+  const shared = { email: member.email, role: 'editor' };
+  assert.equal((await send(author, 'post', `${path}/members`, shared)).status, 201);
+  // The new owner may already have a weaker direct role.
+  const weaker = { email: owner.email, role: 'viewer' };
+  assert.equal((await send(author, 'post', `${path}/members`, weaker)).status, 201);
+  const original = await Board.findById(board._id).lean();
+
+  const { members } = (await owner.get(`/api/organizations/${orgId}/members`)).body;
+  const { _id } = members.find((item) => item.email === author.email);
+  const removal = `/organizations/${orgId}/members/${_id}`;
+  // A failure halfway must leave a state that a second attempt can finish.
+  const broken = t.mock.method(BoardMember, 'deleteMany', async () => {
+    throw new Error('Connection lost');
+  });
+  assert.equal((await send(owner, 'delete', removal, {})).status, 500);
+  broken.mock.restore();
+  assert.equal((await send(owner, 'delete', removal, {})).status, 204);
+
+  assert.equal((await author.get(`/api${path}`)).status, 404);
+  assert.equal((await send(author, 'delete', path, { version: original.__v })).status, 404);
+  assert.equal((await author.get(`/api/boards/${personal._id}`)).body.role, 'owner');
+  assert.equal((await owner.get(`/api/boards/${personal._id}`)).status, 404);
+
+  const moved = await Board.findById(board._id).lean();
+  const ownerId = (await owner.get('/api/auth/me')).body.user._id;
+  assert.equal(moved.owner.toString(), ownerId);
+  assert.equal(moved.organization.toString(), orgId);
+  assert.equal(moved.__v, original.__v);
+  assert.deepEqual(moved.updatedAt, original.updatedAt);
+  const entries = await BoardMember.find({ board: new mongoose.Types.ObjectId(board._id) }).lean();
+  assert.deepEqual(entries.map((entry) => entry.role).sort(), ['editor', 'owner']);
+  assert.equal((await send(owner, 'delete', path, { version: moved.__v })).status, 204);
+});
+
+test('removing someone who only edited boards changes no ownership', async () => {
+  const { orgId, board } = await team('editor-leaves');
+  const { members } = (await people.owner.get(`/api/organizations/${orgId}/members`)).body;
+  const { _id } = members.find((item) => item.email === people.member.email);
+  const removal = `/organizations/${orgId}/members/${_id}`;
+  assert.equal((await send(people.owner, 'delete', removal, {})).status, 204);
+  assert.equal((await people.author.get(`/api/boards/${board._id}`)).body.role, 'owner');
+  assert.equal((await Board.findById(board._id).lean()).owner.toString(), board.owner);
 });
